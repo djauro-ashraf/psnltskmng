@@ -21,6 +21,7 @@ import 'package:personaltskmng/features/browse/presentation/widgets/go_to_sheet.
 import 'package:personaltskmng/features/browse/presentation/widgets/mushaf_reader.dart';
 import 'package:personaltskmng/features/browse/presentation/widgets/reader_bar.dart';
 import 'package:personaltskmng/features/browse/presentation/widgets/reading_options_sheet.dart';
+import 'package:personaltskmng/features/browse/presentation/widgets/resume_chip.dart';
 import 'package:personaltskmng/features/browse/presentation/widgets/unit_swipe.dart';
 import 'package:personaltskmng/mushaf/controller/mushaf_edition.dart';
 import 'package:personaltskmng/mushaf/models/mushaf_edition.dart';
@@ -61,14 +62,19 @@ import 'package:personaltskmng/shared/widgets/words_stream_view.dart';
 /// - in Details and Words, one step to the next or the previous unit: the arrows
 ///   of the reading line (wide screens) or a swipe sideways over the words (any
 ///   screen, see `UnitSwipe`).
-/// - the limit the reader was entered through. Leaving it (a jump outside it, the
-///   end card of Mushaf, "Keep reading" of Words) removes it for both views.
+/// - the limit the reader was entered through. It only matters in Details and
+///   Words (a part or a range stops there, with "Keep reading"); leaving it (a
+///   jump outside it, "Keep reading") removes it. The Mushaf has no limit: a
+///   swipe always goes to the next or the previous page of the Quran.
+/// - where the reader stopped in each surah (see `SurahProgress`): saved with the
+///   place, and offered ("skip to last read") for a few seconds when a surah is
+///   entered.
 ///
 /// The sheets of the details of a group, and the Tafsir screen, open on top of
 /// this one, so Back returns to the same spot, nothing reloaded.
 ///
-/// The place is saved (Continue reading) when the app pauses and when the reader
-/// leaves, not on scroll ticks.
+/// The place is saved (Continue reading, and the place in its surah) when the app
+/// pauses and when the reader leaves, not on scroll ticks.
 class ReaderPage extends ConsumerStatefulWidget {
   const ReaderPage({
     super.key,
@@ -105,7 +111,38 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
   late MushafJump _mushafJump;
 
   // -- the place, updated while scrolling (no rebuild) --------------------------
-  AyahRef? _place;
+  AyahRef? _placeValue;
+
+  /// Where the reader is. Leaving a surah for another one (scrolling on, a jump)
+  /// makes a note of the place left in the first, so the place in each surah the
+  /// reader moved in is kept (see [_session]).
+  AyahRef? get _place => _placeValue;
+  set _place(AyahRef? next) {
+    final previous = _placeValue;
+    _placeValue = next;
+    if (previous != null &&
+        next != null &&
+        previous.surah != next.surah &&
+        previous != _startPlace) {
+      _session[previous.surah] = previous;
+    }
+  }
+
+  // Where this visit began (the place the reader came in at, or the first the
+  // view reported): a surah that was only opened and left is not "read", so the
+  // place saved for it stays what it was.
+  AyahRef? _startPlace;
+  bool _awaitingStart = true;
+
+  // The places left behind in this visit, one per surah, until they are saved
+  // (with the last place, when the app pauses or the reader leaves).
+  final Map<int, AyahRef> _session = <int, AyahRef>{};
+
+  // "You stopped at 2:142 · Skip to it", for a few seconds after a surah is
+  // entered. A notifier, so showing and hiding it does not rebuild the reader.
+  final ValueNotifier<AyahRef?> _resume = ValueNotifier<AyahRef?>(null);
+  Timer? _resumeTimer;
+  static const Duration _resumeFor = Duration(seconds: 8);
   final ValueNotifier<int> _page = ValueNotifier<int>(1);
   final ValueNotifier<ContextLine?> _context = ValueNotifier<ContextLine?>(
     null,
@@ -128,10 +165,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
     WidgetsBinding.instance.addObserver(this);
     _tracker = createReadingTracker(ref);
     _page.addListener(_trackPage);
-    _readingTimer = Timer.periodic(const Duration(seconds: 45), (_) {
-      _tracker.flush();
-      _persistReading();
-    });
+    _startReadingTimer();
     _wake = ref.read(screenWakeProvider);
     ref.listenManual<bool>(
       keepAwakeProvider,
@@ -175,6 +209,8 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
     // Not now: a provider must not change while the tree is being torn down.
     Future<void>.microtask(_saveLastRead);
     _readingTimer?.cancel();
+    _resumeTimer?.cancel();
+    _resume.dispose();
     _page.removeListener(_trackPage);
     _tracker.leave();
     if (_containerSet) {
@@ -198,6 +234,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _tracker.resume();
+      _startReadingTimer();
     } else if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
@@ -205,6 +242,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      // Nothing to wake up for while the app is in the background.
+      _readingTimer?.cancel();
+      _readingTimer = null;
       _persistReading();
       _saveLastRead();
       if (_containerSet) {
@@ -215,7 +255,18 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
     }
   }
 
-  /// Continue reading: the last ayah and the view it was read in.
+  /// The timer that saves the reading evidence now and then (so little is lost
+  /// if the app is killed). It runs only while the app is in front.
+  void _startReadingTimer() {
+    _readingTimer?.cancel();
+    _readingTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      _tracker.flush();
+      _persistReading();
+    });
+  }
+
+  /// Continue reading: the last ayah and the view it was read in; and the place
+  /// in each surah the reader moved in, in one write.
   void _saveLastRead() {
     final place = _place;
     if (place == null || !_resolved || !_containerSet) return;
@@ -223,9 +274,41 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
       unawaited(
         _container.read(lastReadProvider.notifier).save(LastRead(place, _view)),
       );
+      if (place != _startPlace) _session[place.surah] = place;
+      if (_session.isNotEmpty) {
+        final places = List<AyahRef>.of(_session.values);
+        _session.clear();
+        unawaited(
+          _container.read(surahProgressProvider.notifier).savePlaces(places),
+        );
+      }
     } catch (_) {
       // The app is closing: nothing to keep.
     }
+  }
+
+  // -- "skip to last read" --------------------------------------------------------
+
+  /// Offers, for a few seconds, to skip to where the reader stopped in [surah]
+  /// (nothing when there is no such place worth skipping to).
+  void _offerResume(int surah) {
+    final at = ref.read(surahProgressProvider).suggestionFor(surah);
+    if (at == null) return;
+    _resume.value = at;
+    _resumeTimer?.cancel();
+    _resumeTimer = Timer(_resumeFor, _hideResume);
+  }
+
+  void _hideResume() {
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+    if (_resume.value != null) _resume.value = null;
+  }
+
+  void _acceptResume() {
+    final at = _resume.value;
+    _hideResume();
+    if (at != null) unawaited(_jumpToAyah(at, null));
   }
 
   // -- opening ---------------------------------------------------------------
@@ -258,6 +341,8 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
         _view = entry.view ?? savedView;
         _limit = entry.limit;
         _place = at;
+        _startPlace = at;
+        _awaitingStart = true;
         _wordsJump = WordsJump(at ?? QuranDivisions.fromIndex(0));
         _mushafJump = MushafJump(entry.page);
         _page.value = entry.page;
@@ -266,6 +351,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
       });
       _trackPage();
       if (_view == QuranView.mushaf) unawaited(_refreshMushafContext(entry.page));
+      // Entering a surah from the list: offer to skip to where it was left.
+      final request = widget.request;
+      if (request is ReadSurah) _offerResume(request.surah);
       if (widget.openOptions) unawaited(_openOptionsOnArrival(viewNotifier));
     } catch (_) {
       if (mounted) setState(() => _failed = true);
@@ -287,6 +375,11 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
 
   /// Words: the ayah at the top of the screen changed.
   void _onWordsTop(AyahRef ayah) {
+    if (_awaitingStart) {
+      // The first place the stream reports is where this visit began.
+      _awaitingStart = false;
+      _startPlace = ayah;
+    }
     _place = ayah;
     _context.value = ContextLine.at(ayah);
     unawaited(_refreshWordsPage(ayah));
@@ -321,6 +414,11 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
     final starting = await WordsStream.firstStartingOn(page, locator);
     if (!mounted || seq != _contextSeq) return;
     _place = starting ?? first;
+    if (_awaitingStart) {
+      // The page the reader came in on: where this visit began.
+      _awaitingStart = false;
+      _startPlace = _place;
+    }
   }
 
   // -- the views -------------------------------------------------------------
@@ -331,9 +429,11 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
     final viewNotifier = ref.read(quranViewProvider.notifier);
     final page = _page.value;
     final wasStream = _view != QuranView.mushaf;
+    // The Mushaf pages on past a limit; a limit the reader has left behind
+    // would only hold the words back (a part or a range stops them).
+    if (_limit != null && !_limit!.containsPage(page)) _limit = null;
     if (next == QuranView.mushaf) {
       // Mushaf opens on the page the ayah at the top is on.
-      if (_limit != null && !_limit!.containsPage(page)) _limit = null;
       _mushafJump = MushafJump(page);
     } else if (!wasStream) {
       // Details and Words open on the first ayah of the page the reader was
@@ -369,22 +469,8 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
     });
   }
 
-  /// Mushaf: the end card was tapped, the limit is gone and the reader goes on
-  /// page by page from [nextPage].
-  void _releaseMushafLimit(int nextPage) {
-    final page = nextPage.clamp(1, MushafPage.pageCount);
-    setState(() {
-      _limit = null;
-      _mushafJump = MushafJump(page);
-    });
-    // The pager opens on [page] without a page change of its own, so the
-    // position and the context line are told here.
-    _page.value = page;
-    unawaited(_refreshMushafContext(page));
-  }
-
   /// Words: "Keep reading" at the end of a part or a range. The stream has
-  /// already gone on; only the limit (and its end card in Mushaf) goes.
+  /// already gone on; only the limit goes.
   void _releaseWordsLimit() {
     if (_limit == null) return;
     setState(() => _limit = null);
@@ -396,9 +482,15 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
     final place = _place ?? QuranDivisions.fromIndex(0);
     final choice = await showGoToSheet(context, place: place, limit: _limit);
     if (choice == null || !mounted) return;
+    _hideResume();
     switch (choice) {
       case JumpToAyah(:final ayah, :final unit):
+        final before = _place;
         await _jumpToAyah(ayah, unit);
+        // Going to the start of another surah offers where it was left.
+        if (mounted && ayah.ayah == 1 && before?.surah != ayah.surah) {
+          _offerResume(ayah.surah);
+        }
       case JumpToPage(:final page, :final unit):
         await _jumpToPage(page, unit);
     }
@@ -601,9 +693,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
 
   // -- building -------------------------------------------------------------------
 
-  String _positionLabel(int page) {
+  String _positionLabel(int page, {required bool stream}) {
     final limit = _limit;
-    if (limit != null && limit.containsPage(page)) {
+    // The Mushaf is the whole Quran, page by page, wherever it was entered.
+    if (stream && limit != null && limit.containsPage(page)) {
       final count = limit.lastPage - limit.firstPage + 1;
       return '$page (${page - limit.firstPage + 1}/$count)';
     }
@@ -680,16 +773,14 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
                     builder: (context, page, _) => ReaderBar(
                       view: _view,
                       onView: (view) => unawaited(_switchView(view)),
-                      positionLabel: _positionLabel(page),
+                      positionLabel: _positionLabel(page, stream: stream),
                       onPosition: () => unawaited(_openGoTo()),
                       onPrevious: stream
                           ? () => unawaited(_stepUnit(forward: false))
-                          : (page > (limit?.firstPage ?? 1)
-                                ? () => _stepPage(page - 1)
-                                : null),
+                          : (page > 1 ? () => _stepPage(page - 1) : null),
                       onNext: stream
                           ? () => unawaited(_stepUnit(forward: true))
-                          : (page < (limit?.lastPage ?? MushafPage.pageCount)
+                          : (page < MushafPage.pageCount
                                 ? () => _stepPage(page + 1)
                                 : null),
                     ),
@@ -740,14 +831,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
                               )
                             : MushafReader(
                                 jump: _mushafJump,
-                                limit: limit,
                                 onPage: _onMushafPage,
                                 onOpenWords: _openWordsAt,
                                 onTafsir: (ayah) => unawaited(_openTafsir(ayah)),
                                 onAskAi: askOn
                                     ? (ayah) => unawaited(_openAskAi(ayah))
                                     : null,
-                                onReleaseLimit: _releaseMushafLimit,
                                 onToggleBar: () =>
                                     setState(() => _barHidden = !_barHidden),
                               ),
@@ -761,6 +850,21 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
                           valueListenable: _page,
                           builder: (context, page, _) =>
                               _NotesBadge(page: page, onTap: _openPageDetails),
+                        ),
+                      ),
+                      // "You stopped at 2:142 · Skip to it": a few seconds, then it
+                      // goes by itself.
+                      Positioned(
+                        left: AppSpacing.lg,
+                        right: AppSpacing.lg,
+                        bottom: AppSpacing.lg + 64,
+                        child: ValueListenableBuilder<AyahRef?>(
+                          valueListenable: _resume,
+                          builder: (context, at, _) => ResumeChip(
+                            place: at,
+                            onAccept: _acceptResume,
+                            onDismiss: _hideResume,
+                          ),
                         ),
                       ),
                       // Auto-read floating pill

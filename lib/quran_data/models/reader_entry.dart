@@ -21,10 +21,10 @@ enum ReaderLimitKind {
   range,
 }
 
-/// The unit the reader was entered through. In Mushaf the swiping stays inside
-/// its pages and at the last page there is a card ("End of s 2 · continue to
-/// s 3") that removes the limit. In Words the next unit simply continues, except
-/// for a part or a range, which end with a "Keep reading" tile.
+/// The unit the reader was entered through. The Mushaf ignores it: its pages go
+/// on in both directions, from page 1 to page 604, wherever it was entered. In
+/// Words the next unit simply continues, except for a part or a range, which end
+/// with a "Keep reading" tile.
 ///
 /// Pure Dart. The pages are the pages of the print the reader chose.
 final class ReaderLimit {

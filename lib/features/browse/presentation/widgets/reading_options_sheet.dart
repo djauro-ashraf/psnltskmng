@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:personaltskmng/core/constants/app_spacing.dart';
 import 'package:personaltskmng/mushaf/controller/mushaf_edition.dart';
 import 'package:personaltskmng/mushaf/models/mushaf_edition.dart';
-import 'package:personaltskmng/mushaf/models/mushaf_spacing.dart';
+import 'package:personaltskmng/mushaf/models/mushaf_text_size.dart';
 import 'package:personaltskmng/quran_data/controller/auto_read_provider.dart';
 import 'package:personaltskmng/quran_data/controller/quran_prefs.dart';
 import 'package:personaltskmng/quran_data/controller/quran_providers.dart';
@@ -26,8 +26,8 @@ Future<void> showReadingOptions(BuildContext context) =>
     );
 
 /// The unit of the stream (Details and Words), the translation (or none), the
-/// sections of the ayah card that are open (the ones of the way to read), the text size, the spacing of the Mushaf page
-/// (between lines and between words, in the Mushaf view), keep the screen on, and the ruku ticks of the
+/// sections of the ayah card that are open (the ones of the way to read), the text size, the size of the letters
+/// of the Mushaf page (in the Mushaf view), keep the screen on, and the ruku ticks of the
 /// Mushaf.
 class ReadingOptionsSheet extends ConsumerWidget {
   const ReadingOptionsSheet({super.key});
@@ -247,9 +247,10 @@ class ReadingOptionsSheet extends ConsumerWidget {
             ],
           ),
 
-          // -- spacing of the Mushaf ---------------------------------------------
+          // -- size of the Mushaf letters ----------------------------------------
           // Only where it can be seen: in the Mushaf view.
-          if (view == QuranView.mushaf) _MushafSpacingSection(heading: heading),
+          if (view == QuranView.mushaf)
+            _MushafTextSizeSection(heading: heading),
 
           // -- switches ---------------------------------------------------------
           // -- auto-read -------------------------------------------------------
@@ -278,13 +279,13 @@ class ReadingOptionsSheet extends ConsumerWidget {
 }
 
 
-/// The "Mushaf spacing" section: how far apart the lines of the page are and
-/// how wide the gap between words is, each on a slider, with the way back to
-/// the defaults. The page behind changes as the slider moves, so the reader
-/// sees it and chooses. The lines themselves never move: only the room around
-/// and between them does.
-class _MushafSpacingSection extends ConsumerWidget {
-  const _MushafSpacingSection({required this.heading});
+/// The "Mushaf text size" section: how big the letters of the page are, on one
+/// slider, with the way back to the normal size. The page behind changes as the
+/// slider moves, so the reader sees it and chooses. The lines themselves never
+/// move: each stays on its row with its two ends, only the letters inside it get
+/// smaller or bigger.
+class _MushafTextSizeSection extends ConsumerWidget {
+  const _MushafTextSizeSection({required this.heading});
 
   final Widget Function(String text) heading;
 
@@ -293,68 +294,47 @@ class _MushafSpacingSection extends ConsumerWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final line = ref.watch(mushafLineSpacingProvider);
-    final word = ref.watch(mushafWordSpacingProvider);
-    final atDefault =
-        line == MushafSpacing.lineDefault && word == MushafSpacing.wordDefault;
-
-    Widget slider({
-      required String label,
-      required double value,
-      required double min,
-      required double max,
-      required double step,
-      required ValueChanged<double> onChanged,
-    }) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(child: Text(label, style: theme.textTheme.bodyMedium)),
-            Text(
-              MushafSpacing.percent(value),
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-        Slider(
-          value: value,
-          min: min,
-          max: max,
-          divisions: ((max - min) / step).round(),
-          label: MushafSpacing.percent(value),
-          onChanged: onChanged,
-        ),
-      ],
-    );
+    final size = ref.watch(mushafTextSizeProvider);
+    final atNormal = size == MushafTextSize.normal;
+    final notifier = ref.read(mushafTextSizeProvider.notifier);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        heading(l10n.readerMushafSpacing),
-        slider(
-          label: l10n.readerLineSpacing,
-          value: line,
-          min: MushafSpacing.lineMin,
-          max: MushafSpacing.lineMax,
-          step: MushafSpacing.lineStep,
-          onChanged: (value) =>
-              ref.read(mushafLineSpacingProvider.notifier).set(value),
-        ),
-        slider(
-          label: l10n.readerWordSpacing,
-          value: word,
-          min: MushafSpacing.wordMin,
-          max: MushafSpacing.wordMax,
-          step: MushafSpacing.wordStep,
-          onChanged: (value) =>
-              ref.read(mushafWordSpacingProvider.notifier).set(value),
+        heading(l10n.readerMushafTextSize),
+        Row(
+          children: [
+            Icon(Icons.text_decrease_rounded, color: scheme.onSurfaceVariant),
+            Expanded(
+              child: Slider(
+                value: size,
+                min: MushafTextSize.min,
+                max: MushafTextSize.max,
+                divisions:
+                    ((MushafTextSize.max - MushafTextSize.min) /
+                            MushafTextSize.step)
+                        .round(),
+                label: MushafTextSize.percent(size),
+                semanticFormatterCallback: MushafTextSize.percent,
+                onChanged: notifier.set,
+              ),
+            ),
+            Icon(Icons.text_increase_rounded, color: scheme.onSurfaceVariant),
+            SizedBox(
+              width: 52,
+              child: Text(
+                MushafTextSize.percent(size),
+                textAlign: TextAlign.end,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
         ),
         Text(
-          l10n.readerSpacingHint,
+          l10n.readerMushafTextSizeHint,
           style: theme.textTheme.bodySmall?.copyWith(
             color: scheme.onSurfaceVariant,
           ),
@@ -362,13 +342,8 @@ class _MushafSpacingSection extends ConsumerWidget {
         Align(
           alignment: AlignmentDirectional.centerStart,
           child: TextButton(
-            onPressed: atDefault
-                ? null
-                : () {
-                    ref.read(mushafLineSpacingProvider.notifier).reset();
-                    ref.read(mushafWordSpacingProvider.notifier).reset();
-                  },
-            child: Text(l10n.readerSpacingReset),
+            onPressed: atNormal ? null : notifier.reset,
+            child: Text(l10n.readerMushafTextSizeReset),
           ),
         ),
       ],

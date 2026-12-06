@@ -144,8 +144,17 @@ class MemoNotifier extends Notifier<MemoState> {
 
   void _publish() => state = _compose(ref.read(pageMapProvider));
 
-  /// Reads the clock again (a new day has begun) and the data again.
-  void refresh() => _publish();
+  /// Reads the clock again (a new day has begun) and the data again. Publishes
+  /// only when something is different (another day, other data): the app comes
+  /// back to the front many times a day, and each publish rebuilds every card of
+  /// Today and works the statuses out again for nothing.
+  void refresh() {
+    final today = Day.fromDateTime(ref.read(memoClockProvider)());
+    if (today == state.today && identical(_controller.data, state.data)) {
+      return;
+    }
+    _publish();
+  }
 
   /// Logs [kind] on [span] on [day] (today when omitted).
   Future<LogResult> log({

@@ -2,23 +2,22 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:personaltskmng/core/constants/app_spacing.dart';
-import 'package:personaltskmng/core/theme/app_theme.dart';
 import 'package:personaltskmng/domain/reference/quran_divisions.dart';
 import 'package:personaltskmng/features/browse/presentation/widgets/ayah_copy_sheet.dart';
 import 'package:personaltskmng/mushaf/controller/mushaf_providers.dart';
 import 'package:personaltskmng/mushaf/data/mushaf_source.dart';
 import 'package:personaltskmng/mushaf/models/mushaf_page.dart';
+import 'package:personaltskmng/mushaf/models/page_ticks.dart';
 import 'package:personaltskmng/quran_data/controller/auto_read_provider.dart';
 import 'package:personaltskmng/quran_data/controller/quran_providers.dart';
 import 'package:personaltskmng/quran_data/controller/tafsir_providers.dart';
 import 'package:personaltskmng/quran_data/models/ayah_copy.dart';
-import 'package:personaltskmng/quran_data/models/reader_entry.dart';
 import 'package:personaltskmng/shared/extensions/l10n_x.dart';
 import 'package:personaltskmng/shared/widgets/app_snackbar.dart';
+import 'package:personaltskmng/shared/widgets/mushaf_metrics.dart';
 import 'package:personaltskmng/shared/widgets/mushaf_page_view.dart';
 import 'package:personaltskmng/shared/widgets/text_flow.dart';
 
@@ -37,32 +36,40 @@ final class MushafJump {
 /// The Mushaf side of the reader: the pages as printed, swiped like a book (with
 /// the text running right to left, page 1 is on the right).
 ///
-/// - Inside a [limit] (the unit the reader was entered through) the swiping
-///   stays inside its pages, and after the last one there is a card, "End of s 2
-///   · continue to s 3", instead of a wall. Tapping it removes the limit and
-///   goes on page by page ([onReleaseLimit] with the next page).
+/// - **Nothing stops the swiping.** A swipe goes to the next page or the one
+///   before, wherever the reader came in (a surah, a juz, a range): there is no
+///   wall and no card at the end of a unit. The first and the last page of the
+///   Quran are the only ends.
+/// - **Swiping is made cheap before it is made pretty.** The pages around the
+///   one in front of the reader (two each side) are loaded and measured ahead,
+///   so a turned page is there at once and never a spinner; the page next to it
+///   is already built (`allowImplicitScrolling`), so no page is built in the
+///   middle of a drag; and turning a page changes no state of the screen (only
+///   the strips that show the page number are told), so nothing is laid out
+///   again halfway through the animation. The pager settles with a quicker
+///   spring than the default one.
 /// - A tap on a word selects its ayah: its words are tinted and a small bar
 ///   offers Tafsir (only once a tafsir is downloaded), Words and Copy. A tap on
 ///   the empty room of the page (or its margin) still clears and brings back the
 ///   top bar ([onToggleBar]) and also closes the selection.
 /// - A jump tints the line of the ayah for 1.5 s (still, with "reduce motion").
+/// - Auto-read is driven by a slow timer (four times a second), not by a frame
+///   callback: it only has to move a thin line and turn a page now and then.
 class MushafReader extends ConsumerStatefulWidget {
   const MushafReader({
     super.key,
     required this.jump,
-    required this.limit,
     required this.onPage,
     required this.onOpenWords,
     required this.onTafsir,
     this.onAskAi,
-    required this.onReleaseLimit,
     required this.onToggleBar,
   });
 
   final MushafJump jump;
-  final ReaderLimit? limit;
 
-  /// The page in front of the reader changed.
+  /// The page in front of the reader changed (by a swipe or by auto-read; a
+  /// jump asked for through [jump] is not reported back).
   final void Function(int page) onPage;
 
   /// "Words" in the selection bar: read this ayah in Words.
@@ -74,25 +81,28 @@ class MushafReader extends ConsumerStatefulWidget {
   /// "Ask AI" in the selection bar.
   final void Function(AyahRef ayah)? onAskAi;
 
-  /// The end card was tapped: the limit is gone, go on at [nextPage].
-  final void Function(int nextPage) onReleaseLimit;
-
   final VoidCallback onToggleBar;
+
+  /// How many pages each side of the one in view are kept loaded.
+  static const int preloadReach = 2;
 
   @override
   ConsumerState<MushafReader> createState() => _MushafReaderState();
 }
 
-class _MushafReaderState extends ConsumerState<MushafReader>
-    with SingleTickerProviderStateMixin {
-  late PageController _controller;
+class _MushafReaderState extends ConsumerState<MushafReader> {
+  late final PageController _controller;
   late int _page;
   String? _selected;
   String? _highlight;
   Timer? _highlightTimer;
 
-  Ticker? _autoReadTicker;
-  Duration _lastTick = Duration.zero;
+  // Auto-read: a timer, not a ticker. It wakes the app four times a second
+  // while it plays and not at all otherwise.
+  static const Duration _autoReadStep = Duration(milliseconds: 250);
+  Timer? _autoReadTimer;
+  final Stopwatch _autoReadClock = Stopwatch();
+  int _lastTickMs = 0;
   Duration _dwellElapsed = Duration.zero;
 
   // How much of the page's time has passed (the thin line at the bottom). A
@@ -103,24 +113,26 @@ class _MushafReaderState extends ConsumerState<MushafReader>
   // A finger is on the pager: the page is being turned by hand, the clock waits.
   bool _touching = false;
 
-  int get _first => widget.limit?.firstPage ?? 1;
-  int get _count => widget.limit == null
-      ? MushafPage.pageCount
-      : widget.limit!.lastPage - widget.limit!.firstPage + 1;
-  int get _itemCount => _count + (widget.limit == null ? 0 : 1);
+  // The pages kept loaded around the one in view: what keeps their providers
+  // alive (they are dropped as soon as nothing listens).
+  final Map<int, List<ProviderSubscription<Object?>>> _kept = {};
 
-  int _indexOf(int page, ReaderLimit? limit) =>
-      math.max(0, page - (limit?.firstPage ?? 1));
+  // The widgets of the pages that are not the one in view. A page that is not
+  // in view has nothing to show of a selection or a tint, so it is the same
+  // object each time the pager asks: a tap on a word rebuilds the page in view
+  // and leaves the others alone.
+  final Map<int, Widget> _idlePages = {};
 
   @override
   void initState() {
     super.initState();
-    _page = widget.jump.page;
-    _controller = PageController(initialPage: _indexOf(_page, widget.limit));
+    _page = widget.jump.page.clamp(1, MushafPage.pageCount);
+    _controller = PageController(initialPage: _page - 1);
     _startHighlight(widget.jump.ayah);
+    _keepAround(_page);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ref.read(autoReadProvider).playing) {
-        _updateAutoReadTicker(true);
+        _updateAutoReadTimer(true);
       }
     });
   }
@@ -128,36 +140,100 @@ class _MushafReaderState extends ConsumerState<MushafReader>
   @override
   void didUpdateWidget(covariant MushafReader oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final jumped = widget.jump != oldWidget.jump;
-    if (oldWidget.limit != widget.limit) {
-      // The pages the pager reaches changed: a pager of its own, which opens on
-      // the right page at once (no frame on the wrong one).
-      final old = _controller;
-      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
-      if (jumped) _page = widget.jump.page;
-      _controller = PageController(initialPage: _indexOf(_page, widget.limit));
-      _selected = null;
-      _resetDwell();
-    } else if (jumped) {
-      _page = widget.jump.page;
-      _selected = null;
-      _resetDwell();
-      final index = _indexOf(_page, widget.limit);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_controller.hasClients) _controller.jumpToPage(index);
-      });
-    }
-    if (jumped) _startHighlight(widget.jump.ayah);
+    if (widget.jump == oldWidget.jump) return;
+    // A jump (the Go to sheet, the arrows of the reading line): the pager opens
+    // on the page without a page change of its own being reported.
+    _page = widget.jump.page.clamp(1, MushafPage.pageCount);
+    _selected = null;
+    _resetDwell();
+    _startHighlight(widget.jump.ayah);
+    _keepAround(_page);
+    final index = _page - 1;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _controller.hasClients) _controller.jumpToPage(index);
+    });
   }
 
   @override
   void dispose() {
-    _autoReadTicker?.dispose();
+    _autoReadTimer?.cancel();
     _highlightTimer?.cancel();
     _dwellProgress.dispose();
     _controller.dispose();
+    _kept.clear();
+    _idlePages.clear();
     super.dispose();
   }
+
+  // -- pages kept ready ---------------------------------------------------------
+
+  /// Keeps the pages around [center] loaded (and their lines measured), and lets
+  /// the ones that are out of reach go. A page turned to is then already there,
+  /// and a page turned back to is still there.
+  void _keepAround(int center) {
+    final first = math.max(1, center - MushafReader.preloadReach);
+    final last = math.min(
+      MushafPage.pageCount,
+      center + MushafReader.preloadReach,
+    );
+    _idlePages.removeWhere((page, _) => page < first || page > last);
+    _kept.removeWhere((page, subscriptions) {
+      final outside = page < first || page > last;
+      if (outside) {
+        for (final subscription in subscriptions) {
+          subscription.close();
+        }
+      }
+      return outside;
+    });
+    for (var page = first; page <= last; page++) {
+      if (_kept.containsKey(page)) continue;
+      _kept[page] = [
+        ref.listenManual<AsyncValue<MushafPageResult>>(
+          mushafPageProvider(page),
+          (previous, next) => _measureAhead(next),
+          fireImmediately: true,
+        ),
+        ref.listenManual<AsyncValue<List<PageTick>>>(
+          pageTicksProvider(page),
+          (previous, next) {},
+        ),
+      ];
+    }
+  }
+
+  Widget _pageWidget(int page) {
+    if (page == _page) return _buildPage(page, current: true);
+    return _idlePages[page] ??= _buildPage(page, current: false);
+  }
+
+  Widget _buildPage(int page, {required bool current}) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: _onEmptyTap,
+    child: MushafPageView(
+      page: page,
+      selectedAyah: current ? _selected : null,
+      highlightAyah: current ? _highlight : null,
+      onAyahTap: (ayah) {
+        ref.read(autoReadProvider.notifier).pause();
+        setState(() => _selected = ayah);
+      },
+    ),
+  );
+
+  /// A page has loaded: its glyphs are measured now (once, and kept), so the
+  /// frame that draws it has nothing left to measure.
+  void _measureAhead(AsyncValue<MushafPageResult> loaded) {
+    final result = loaded.value;
+    if (result is! MushafReady) return;
+    MushafMetrics.of(
+      result.page,
+      result.fontFamily,
+      ref.read(mushafTextFontProvider).value,
+    );
+  }
+
+  // -- auto-read ------------------------------------------------------------------
 
   // The clock starts again. It does not touch the line at the bottom: this is
   // also called while the widget is being updated (a jump), where a listener
@@ -179,47 +255,49 @@ class _MushafReaderState extends ConsumerState<MushafReader>
     return 128;
   }
 
-  void _updateAutoReadTicker(bool playing) {
+  void _updateAutoReadTimer(bool playing) {
     if (playing) {
-      if (_autoReadTicker == null) {
-        _lastTick = Duration.zero;
-        _autoReadTicker = createTicker(_onAutoReadTick)..start();
-      } else if (!_autoReadTicker!.isTicking) {
-        _lastTick = Duration.zero;
-        _autoReadTicker!.start();
-      }
+      if (_autoReadTimer?.isActive ?? false) return;
+      _autoReadClock
+        ..reset()
+        ..start();
+      _lastTickMs = 0;
+      _autoReadTimer = Timer.periodic(_autoReadStep, (_) => _onAutoReadTick());
     } else {
-      _autoReadTicker?.stop();
-      _lastTick = Duration.zero;
+      _autoReadTimer?.cancel();
+      _autoReadTimer = null;
+      _autoReadClock.stop();
+      _lastTickMs = 0;
       _dwellProgress.value = 0;
     }
   }
 
-  void _onAutoReadTick(Duration elapsed) {
+  void _onAutoReadTick() {
     if (!mounted) return;
-    if (_lastTick == Duration.zero) {
-      _lastTick = elapsed;
-      return;
-    }
-    final dt = elapsed - _lastTick;
-    _lastTick = elapsed;
-
-    final clampedDtMs = math.min(100, dt.inMilliseconds);
-    if (clampedDtMs <= 0) return;
+    final now = _autoReadClock.elapsedMilliseconds;
+    // A tick that came late (the app was busy) counts for at most this much.
+    final dtMs = math.min(now - _lastTickMs, 600);
+    _lastTickMs = now;
+    if (dtMs <= 0) return;
 
     final autoRead = ref.read(autoReadProvider);
     if (!autoRead.playing) {
-      _updateAutoReadTicker(false);
+      _updateAutoReadTimer(false);
       return;
     }
     if (_touching) return;
 
     final words = _wordCountForPage(_page);
-    final totalDwell = autoRead.pacer.pageDwell(words);
+    final totalDwellMs = math.max(
+      1,
+      autoRead.pacer.pageDwell(words).inMilliseconds,
+    );
 
-    _dwellElapsed += Duration(milliseconds: clampedDtMs);
-    final progress =
-        (_dwellElapsed.inMilliseconds / totalDwell.inMilliseconds).clamp(0.0, 1.0);
+    _dwellElapsed += Duration(milliseconds: dtMs);
+    final progress = (_dwellElapsed.inMilliseconds / totalDwellMs).clamp(
+      0.0,
+      1.0,
+    );
 
     if (progress >= 0.8 && !_nextPagePreloaded) {
       _nextPagePreloaded = true;
@@ -231,26 +309,23 @@ class _MushafReaderState extends ConsumerState<MushafReader>
     if (progress >= 1.0) {
       _dwellElapsed = Duration.zero;
       _nextPagePreloaded = false;
-      final limit = widget.limit;
-      if (_page >= MushafPage.pageCount ||
-          (limit != null && _page >= limit.lastPage)) {
+      if (_page >= MushafPage.pageCount) {
         ref.read(autoReadProvider.notifier).pause();
-        _dwellProgress.value = 0;
-      } else {
-        if (_controller.hasClients) {
-          unawaited(
-            _controller.nextPage(
-              duration: const Duration(milliseconds: 450),
-              curve: Curves.easeInOut,
-            ),
-          );
-        }
-        _dwellProgress.value = 0;
+      } else if (_controller.hasClients) {
+        unawaited(
+          _controller.nextPage(
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeInOut,
+          ),
+        );
       }
+      _dwellProgress.value = 0;
     } else {
       _dwellProgress.value = progress;
     }
   }
+
+  // -- the page in view -------------------------------------------------------------
 
   void _startHighlight(String? ayah) {
     _highlightTimer?.cancel();
@@ -261,20 +336,18 @@ class _MushafReaderState extends ConsumerState<MushafReader>
     });
   }
 
+  /// The pager settled past the middle of a page. Nothing here may be heavy or
+  /// rebuild the pager: it runs while the pages are still moving.
   void _onPageChanged(int index) {
     _resetDwell();
     _dwellProgress.value = 0;
-    if (index >= _count) {
-      // The end card.
-      setState(() => _selected = null);
-      return;
-    }
-    final page = _first + index;
-    if (page == _page && _selected == null) return;
-    setState(() {
-      _page = page;
-      _selected = null;
-    });
+    final page = index + 1;
+    if (page == _page) return;
+    _page = page;
+    // Only a selection (it belongs to the page it was made on) needs the
+    // screen to be built again.
+    if (_selected != null) setState(() => _selected = null);
+    _keepAround(page);
     widget.onPage(page);
   }
 
@@ -303,10 +376,9 @@ class _MushafReaderState extends ConsumerState<MushafReader>
   Widget build(BuildContext context) {
     ref.listen<bool>(
       autoReadProvider.select((s) => s.playing),
-      (prev, next) => _updateAutoReadTicker(next),
+      (prev, next) => _updateAutoReadTimer(next),
     );
 
-    final limit = widget.limit;
     final tafsirOn = ref.watch(
       tafsirSourcesProvider.select((v) => v.value?.isNotEmpty ?? false),
     );
@@ -318,38 +390,19 @@ class _MushafReaderState extends ConsumerState<MushafReader>
           onPointerUp: (_) => _touching = false,
           onPointerCancel: (_) => _touching = false,
           child: PageView.builder(
-          // A pager of its own for each set of pages (see `didUpdateWidget`).
-          key: ValueKey(limit),
-          reverse: context.textRunsRightToLeft,
-          controller: _controller,
-          itemCount: _itemCount,
-          physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics(),
+            reverse: context.textRunsRightToLeft,
+            controller: _controller,
+            // The whole Quran: a swipe always has a next page and a previous
+            // one, wherever the reader came in.
+            itemCount: MushafPage.pageCount,
+            // The page next to the one in view is built before it is needed.
+            allowImplicitScrolling: true,
+            physics: _SnappyPagePhysics(
+              parent: ScrollConfiguration.of(context).getScrollPhysics(context),
+            ),
+            onPageChanged: _onPageChanged,
+            itemBuilder: (context, index) => _pageWidget(index + 1),
           ),
-          onPageChanged: _onPageChanged,
-          itemBuilder: (context, index) {
-            if (limit != null && index >= _count) {
-              return _EndCard(
-                limit: limit,
-                onContinue: () => widget.onReleaseLimit(limit.lastPage + 1),
-              );
-            }
-            final page = _first + index;
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _onEmptyTap,
-              child: MushafPageView(
-                page: page,
-                selectedAyah: _selected,
-                highlightAyah: _highlight,
-                onAyahTap: (ayah) {
-                  ref.read(autoReadProvider.notifier).pause();
-                  setState(() => _selected = ayah);
-                },
-              ),
-            );
-          },
-        ),
         ),
         Positioned(
           left: 0,
@@ -397,6 +450,28 @@ class _MushafReaderState extends ConsumerState<MushafReader>
       ],
     );
   }
+}
+
+/// The pager's physics: the platform's (bouncing or glowing at the two ends of
+/// the Quran) with a quicker spring. The default one takes about a third of a
+/// second to land a page, which feels like dragging through water when pages are
+/// turned one after another; this one lands in about a fifth, without any
+/// overshoot.
+class _SnappyPagePhysics extends ScrollPhysics {
+  const _SnappyPagePhysics({super.parent});
+
+  @override
+  _SnappyPagePhysics applyTo(ScrollPhysics? ancestor) =>
+      _SnappyPagePhysics(parent: buildParent(ancestor));
+
+  static final SpringDescription _spring = SpringDescription.withDampingRatio(
+    mass: 0.5,
+    stiffness: 190,
+    ratio: 1.0,
+  );
+
+  @override
+  SpringDescription get spring => _spring;
 }
 
 /// The small bar of a selected ayah: Tafsir · Words · Copy. Tafsir is there only
@@ -470,74 +545,6 @@ class _SelectionBar extends StatelessWidget {
                 child: Text(l10n.copyItemAskAi),
               ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The card after the last page of a limit: "End of s 2 · continue to s 3".
-/// Tapping it removes the limit and carries on page by page, so the reader is
-/// never stuck. At the very end of the Quran it only says so.
-class _EndCard extends StatelessWidget {
-  const _EndCard({required this.limit, required this.onContinue});
-
-  final ReaderLimit limit;
-  final VoidCallback onContinue;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final next = limit.nextNumber;
-    final atEnd = limit.lastPage >= MushafPage.pageCount;
-    final text = atEnd
-        ? l10n.readerEndOfQuran
-        : switch (limit.kind) {
-            ReaderLimitKind.surah when next != null => l10n.readerEndOfS(
-              limit.number,
-              next,
-            ),
-            ReaderLimitKind.ch when next != null => l10n.readerEndOfCh(
-              limit.number,
-              next,
-            ),
-            ReaderLimitKind.juz when next != null => l10n.readerEndOfJuz(
-              limit.number,
-              next,
-            ),
-            ReaderLimitKind.part ||
-            ReaderLimitKind.range => l10n.readerEndOfPart,
-            _ => l10n.readerEndOfQuran,
-          };
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.xl),
-        child: Material(
-          color: scheme.primaryContainer.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(AppRadius.panel),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(AppRadius.panel),
-            onTap: atEnd ? null : onContinue,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.xl,
-                vertical: AppSpacing.xl,
-              ),
-              child: Semantics(
-                button: !atEnd,
-                child: Text(
-                  text,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontFamily: AppTheme.serif,
-                    color: scheme.onPrimaryContainer,
-                  ),
-                ),
-              ),
-            ),
-          ),
         ),
       ),
     );

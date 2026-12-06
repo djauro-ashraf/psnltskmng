@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:personaltskmng/features/memo/presentation/memo_text.dart';
@@ -5,6 +7,7 @@ import 'package:personaltskmng/features/memo/presentation/providers/memo_provide
 import 'package:personaltskmng/memo/controller/memo_controller.dart';
 import 'package:personaltskmng/memo/models/memo_event.dart';
 import 'package:personaltskmng/memo/models/span.dart';
+import 'package:personaltskmng/shared/widgets/app_snackbar.dart';
 
 /// Logs [kind] on [span] for the day being logged for (see `logDayProvider`),
 /// then tells the user what happened with an Undo, whatever screen or sheet
@@ -34,24 +37,19 @@ Future<LogResult?> logAndNotify(
         : result.skipped > 0
         ? text.loggedPartial(kind, result.ayahs, result.skipped)
         : text.logged(kind, result.ayahs);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          action: group == null
-              ? null
-              : SnackBarAction(
-                  label: text.undo,
-                  onPressed: () => notifier.undo(group),
-                ),
-        ),
+    if (group == null) {
+      showTimedSnackBar(messenger, SnackBar(content: Text(message)));
+    } else {
+      showUndoSnackBar(
+        messenger,
+        message: message,
+        actionLabel: text.undo,
+        onAction: () => unawaited(notifier.undo(group)),
       );
+    }
     return result;
   } catch (_) {
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text.storageError)));
+    showTimedSnackBar(messenger, SnackBar(content: Text(text.storageError)));
     return null;
   }
 }

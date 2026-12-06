@@ -2354,35 +2354,23 @@ abstract class AppLocalizations {
   /// **'Text size'**
   String get readerTextSize;
 
-  /// No description provided for @readerMushafSpacing.
+  /// No description provided for @readerMushafTextSize.
   ///
   /// In en, this message translates to:
-  /// **'Mushaf spacing'**
-  String get readerMushafSpacing;
+  /// **'Mushaf text size'**
+  String get readerMushafTextSize;
 
-  /// No description provided for @readerLineSpacing.
+  /// No description provided for @readerMushafTextSizeHint.
   ///
   /// In en, this message translates to:
-  /// **'Between lines'**
-  String get readerLineSpacing;
+  /// **'Makes the letters of the Mushaf page smaller or bigger. The lines stay exactly where they are, so a page never moves or reflows. How big the letters can get depends on the width of the page: its widest line sets the limit.'**
+  String get readerMushafTextSizeHint;
 
-  /// No description provided for @readerWordSpacing.
+  /// No description provided for @readerMushafTextSizeReset.
   ///
   /// In en, this message translates to:
-  /// **'Between words'**
-  String get readerWordSpacing;
-
-  /// No description provided for @readerSpacingHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Smaller gaps between words make the letters bigger: the widest line of the page sets their size. Closer lines leave room above and below the page. Words never leave their printed line.'**
-  String get readerSpacingHint;
-
-  /// No description provided for @readerSpacingReset.
-  ///
-  /// In en, this message translates to:
-  /// **'Reset spacing'**
-  String get readerSpacingReset;
+  /// **'Normal size'**
+  String get readerMushafTextSizeReset;
 
   /// No description provided for @readerKeepAwake.
   ///
@@ -3355,6 +3343,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Ask AI works on one ayah at a time'**
   String get copyAskOneAyah;
+
+  /// No description provided for @readerResumeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'You stopped at {ayah}'**
+  String readerResumeTitle(String ayah);
+
+  /// No description provided for @readerResumeAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip to it'**
+  String get readerResumeAction;
+
+  /// No description provided for @readerResumeDismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get readerResumeDismiss;
+
+  /// No description provided for @todayReadQuran.
+  ///
+  /// In en, this message translates to:
+  /// **'Read the Quran'**
+  String get todayReadQuran;
+
+  /// No description provided for @todayContinueReading.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue reading'**
+  String get todayContinueReading;
+
+  /// No description provided for @todayContinueDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'{place} · {view}'**
+  String todayContinueDetail(String place, String view);
 }
 
 class _AppLocalizationsDelegate

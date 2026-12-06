@@ -1335,20 +1335,14 @@ class AppLocalizationsFr extends AppLocalizations {
   String get readerTextSize => 'Taille du texte';
 
   @override
-  String get readerMushafSpacing => 'Espacement du Mushaf';
+  String get readerMushafTextSize => 'Taille du texte du Mushaf';
 
   @override
-  String get readerLineSpacing => 'Entre les lignes';
+  String get readerMushafTextSizeHint =>
+      'Rend les lettres de la page du Mushaf plus petites ou plus grandes. Les lignes restent exactement où elles sont : la page ne bouge ni ne se recompose. La taille maximale dépend de la largeur de la page : sa ligne la plus large en fixe la limite.';
 
   @override
-  String get readerWordSpacing => 'Entre les mots';
-
-  @override
-  String get readerSpacingHint =>
-      'Des espaces plus petits entre les mots agrandissent les lettres : la ligne la plus large de la page en fixe la taille. Des lignes plus proches laissent de la place au-dessus et au-dessous de la page. Les mots ne quittent jamais leur ligne imprimée.';
-
-  @override
-  String get readerSpacingReset => 'Rétablir l’espacement';
+  String get readerMushafTextSizeReset => 'Taille normale';
 
   @override
   String get readerKeepAwake => 'Garder l’écran allumé pendant la lecture';
@@ -1903,4 +1897,26 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get copyAskOneAyah => 'L\'IA répond sur un verset à la fois';
+
+  @override
+  String readerResumeTitle(String ayah) {
+    return 'Vous vous êtes arrêté à $ayah';
+  }
+
+  @override
+  String get readerResumeAction => 'Y aller';
+
+  @override
+  String get readerResumeDismiss => 'Fermer';
+
+  @override
+  String get todayReadQuran => 'Lire le Coran';
+
+  @override
+  String get todayContinueReading => 'Continuer la lecture';
+
+  @override
+  String todayContinueDetail(String place, String view) {
+    return '$place · $view';
+  }
 }

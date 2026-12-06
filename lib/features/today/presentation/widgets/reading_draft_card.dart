@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:personaltskmng/core/constants/app_spacing.dart';
@@ -9,6 +11,7 @@ import 'package:personaltskmng/memo/models/page_map.dart';
 import 'package:personaltskmng/memo/rules/memo_rules.dart';
 import 'package:personaltskmng/memo/rules/reading_draft.dart';
 import 'package:personaltskmng/planner/planner_service.dart';
+import 'package:personaltskmng/shared/widgets/app_snackbar.dart';
 
 /// The log the reader suggests from the time spent on each page: what looks like
 /// Memorise or Review, day by day (so yesterday's forgotten log is still here).
@@ -31,30 +34,24 @@ class ReadingDraftCard extends ConsumerWidget {
       );
       await readingNotifier.dismiss(day.day, firsts);
       final group = result.group;
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              result.wroteAnything
-                  ? text.draftLogged(result.ayahs, result.skipped)
-                  : text.nothingFits(MemoKind.r),
-            ),
-            action: group == null
-                ? null
-                : SnackBarAction(
-                    label: text.undo,
-                    onPressed: () async {
-                      await memoNotifier.undo(group);
-                      await readingNotifier.undismiss(day.day, firsts);
-                    },
-                  ),
-          ),
+      final message = result.wroteAnything
+          ? text.draftLogged(result.ayahs, result.skipped)
+          : text.nothingFits(MemoKind.r);
+      if (group == null) {
+        showTimedSnackBar(messenger, SnackBar(content: Text(message)));
+      } else {
+        showUndoSnackBar(
+          messenger,
+          message: message,
+          actionLabel: text.undo,
+          onAction: () => unawaited(() async {
+            await memoNotifier.undo(group);
+            await readingNotifier.undismiss(day.day, firsts);
+          }()),
         );
+      }
     } catch (_) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(text.storageError)));
+      showTimedSnackBar(messenger, SnackBar(content: Text(text.storageError)));
     }
   }
 

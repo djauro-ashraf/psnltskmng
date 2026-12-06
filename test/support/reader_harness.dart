@@ -165,12 +165,16 @@ final class TestMushafSource implements MushafSource {
   /// The editions the pages were asked in.
   final List<MushafEdition> editions = [];
 
+  /// The pages that were asked for, in order.
+  final List<int> pagesAsked = [];
+
   /// The text of word [word] (`a` or `b`) of the line [line] of [page].
   static String wordOf(int page, int line, String word) => 'p${page}l$line$word';
 
   @override
   Future<MushafPageResult> load(MushafEdition edition, int page) async {
     editions.add(edition);
+    pagesAsked.add(page);
     final given = results[page];
     if (given != null) return given;
     if (!installed) return const MushafNotInstalled();

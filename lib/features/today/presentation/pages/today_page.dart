@@ -15,10 +15,12 @@ import 'package:personaltskmng/features/settings/presentation/viewmodels/setting
 import 'package:personaltskmng/features/today/presentation/widgets/day_log_list.dart';
 import 'package:personaltskmng/features/today/presentation/widgets/log_card.dart';
 import 'package:personaltskmng/features/today/presentation/widgets/plan_card.dart';
+import 'package:personaltskmng/features/today/presentation/widgets/read_quran_card.dart';
 import 'package:personaltskmng/features/today/presentation/widgets/reading_draft_card.dart';
 import 'package:personaltskmng/features/today/presentation/widgets/worklist_cards.dart';
 
-/// The Today tab, built around what you actually do: see what needs a review and
+/// The Today tab, built around what you actually do: open the Quran to read
+/// (Read the Quran, or Continue where you stopped), see what needs a review and
 /// tap it done, memorise the next piece, or type what you did when it is
 /// something else; then see what was logged. With an AI set up, ask it for a
 /// plan. The calendar button logs for another day (a back-dated log), and says
@@ -150,6 +152,7 @@ class _TodayPageState extends ConsumerState<TodayPage>
                 ),
                 const SizedBox(height: AppSpacing.md),
               ],
+              const ReadQuranCard(),
               const GettingStartedCard(),
               const ReadingDraftCard(),
               const AttentionCard(),

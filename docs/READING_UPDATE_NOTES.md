@@ -264,3 +264,45 @@ in the box; stream an answer and scroll up while it writes (it must not jump); a
 Retry; a missing key; delete and Undo in the list; auto-read in Words (pause, resume, pill close,
 select text while it runs) and in Mushaf (touch the page, last page); Gate and Locked on a unit
 and the one after it.
+
+
+## Round: Mushaf without blocks, text size, Today entry, per-surah last read
+
+Also written without a compiler (no Flutter was available): nothing in this round has been run.
+Static checks done by hand: every changed file re-read, brackets and imports checked by a script.
+
+What changed, and where to look first if something is red:
+
+- **No blocks in the Mushaf.** `mushaf_reader.dart` always has the 604 pages (no `limit`, no end
+  card, no pager rebuilt when the limit changes). The position label of the Mushaf is `106 / 604`.
+  `ReaderLimit` still exists for Words (a part or a range ends with "Keep reading"); the reader drops
+  it when the reader's page is outside it at a view switch. Tests: `mushaf_side_test.dart`, group
+  *a unit opened in the reader* (rewritten).
+- **Swiping.** Pages two each side of the one in view are loaded and kept alive (`ref.listenManual`
+  held in `_kept`) and their lines measured (`MushafMetrics`, an `Expando` on the page object);
+  the next page is already built (`allowImplicitScrolling`), so a canvas for the neighbour pages
+  exists too (tests find the canvas of a page with `_canvasOf(page)`, never `byType`); a page turn
+  no longer calls `setState` (it used to rebuild the pager halfway through the animation); the
+  pager uses a quicker spring (`_SnappyPagePhysics`, critically damped) over the platform's physics.
+- **Text size** replaces the two spacing sliders. `MushafFit.compute(scale: ...)`: the grid (pitch,
+  top) is worked out at the normal size and never moves; only the glyph size is scaled. Down to 70%
+  always works; up to 105%, each page grows only as far as its widest line has gaps to give up
+  (`MushafFit.maxScale`, about 2 to 6 percent depending on the page), and not at all in a short room.
+  Setting: `quran.mushafTextSize`. The old `quran.mushafLineSpacing` / `quran.mushafWordSpacing`
+  values are ignored.
+- **Undo message.** Flutter 3.29+ keeps a snack bar that has an action on screen until it is tapped.
+  `showUndoSnackBar` / `showTimedSnackBar` (`app_snackbar.dart`) turn `persist` off and set the
+  duration (6 s with an action, 4 s without). Used by the log, the reading draft and the chat list.
+  With a screen reader's navigation on, Flutter still keeps an action snack bar up on purpose.
+- **Today.** `ReadQuranCard` at the top: *Read the Quran* (to `/browse`) and, once something was
+  read, *Continue reading* (to the last place, in its view).
+- **Last read per surah.** `SurahProgress` (`quran.surahProgress`, `2:142,3:5`). The reader keeps the
+  place left in each surah in memory and writes it once, with the last place, when the app pauses or
+  the reader leaves. A surah that was only opened is not saved. Entering a surah from the list (and
+  going to the start of another surah with Go to) shows `ResumeChip` for 8 seconds: "You stopped
+  at 5:50 · Skip to it". Nothing is offered when the saved place is the first or the last ayah.
+- **Efficiency.** Auto-read in the Mushaf is a 250 ms timer, not a 60 fps ticker; the reading timer
+  (45 s) is stopped while the app is in the background; `MemoNotifier.refresh()` publishes only when
+  the day or the data changed (it used to rebuild every card of Today at each resume); the start-up
+  reads (secure storage, memo, reading, notes, Drive sign-in) run together instead of one after the
+  other.

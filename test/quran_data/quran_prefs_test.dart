@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personaltskmng/domain/reference/quran_divisions.dart';
-import 'package:personaltskmng/mushaf/models/mushaf_spacing.dart';
+import 'package:personaltskmng/mushaf/models/mushaf_text_size.dart';
 import 'package:personaltskmng/quran_data/controller/quran_prefs.dart';
 import 'package:personaltskmng/quran_data/models/reader_entry.dart';
 import 'package:personaltskmng/quran_data/models/words_stream.dart';
@@ -370,82 +370,129 @@ void main() {
     });
   });
 
-  group('the Mushaf spacing', () {
-    test('is the default until the reader sets it, and nothing is kept', () {
+  group('the Mushaf text size', () {
+    test('is the normal size until the reader sets it, and nothing is kept', () {
       final store = MemoryQuranPrefsStore();
       final container = _container(store);
-      expect(container.read(mushafLineSpacingProvider), MushafSpacing.lineDefault);
-      expect(container.read(mushafWordSpacingProvider), MushafSpacing.wordDefault);
-      expect(store.get(QuranPrefKeys.mushafLineSpacing), isNull);
-      expect(store.get(QuranPrefKeys.mushafWordSpacing), isNull);
+      expect(container.read(mushafTextSizeProvider), MushafTextSize.normal);
+      expect(store.get(QuranPrefKeys.mushafTextSize), isNull);
     });
 
     test('is kept under its own key and read back next time', () async {
       final store = MemoryQuranPrefsStore();
       final container = _container(store);
-      await container.read(mushafLineSpacingProvider.notifier).set(1.75);
-      await container.read(mushafWordSpacingProvider.notifier).set(0.04);
-      expect(store.get(QuranPrefKeys.mushafLineSpacing), '1.75');
-      expect(store.get(QuranPrefKeys.mushafWordSpacing), '0.04');
+      await container.read(mushafTextSizeProvider.notifier).set(0.85);
+      expect(store.get(QuranPrefKeys.mushafTextSize), '0.85');
 
       final next = _container(store);
-      expect(next.read(mushafLineSpacingProvider), 1.75);
-      expect(next.read(mushafWordSpacingProvider), 0.04);
+      expect(next.read(mushafTextSizeProvider), 0.85);
     });
 
     test('stays inside its range and on the grid of its slider', () async {
       final container = _container(MemoryQuranPrefsStore());
-      final line = container.read(mushafLineSpacingProvider.notifier);
-      await line.set(0.5);
-      expect(container.read(mushafLineSpacingProvider), MushafSpacing.lineMin);
-      await line.set(9);
-      expect(container.read(mushafLineSpacingProvider), MushafSpacing.lineMax);
-      await line.set(1.83);
-      expect(container.read(mushafLineSpacingProvider), 1.85);
-
-      final word = container.read(mushafWordSpacingProvider.notifier);
-      await word.set(0);
-      expect(container.read(mushafWordSpacingProvider), MushafSpacing.wordMin);
-      await word.set(1);
-      expect(container.read(mushafWordSpacingProvider), MushafSpacing.wordMax);
+      final size = container.read(mushafTextSizeProvider.notifier);
+      await size.set(0.2);
+      expect(container.read(mushafTextSizeProvider), MushafTextSize.min);
+      await size.set(9);
+      expect(container.read(mushafTextSizeProvider), MushafTextSize.max);
+      await size.set(0.83);
+      expect(container.read(mushafTextSizeProvider), 0.85);
     });
 
-    test('something unreadable is the default', () {
+    test('something unreadable is the normal size', () {
+      final container = _container(
+        MemoryQuranPrefsStore({QuranPrefKeys.mushafTextSize: 'big'}),
+      );
+      expect(container.read(mushafTextSizeProvider), MushafTextSize.normal);
+    });
+
+    test('the old spacing values are not read as a size', () {
       final container = _container(
         MemoryQuranPrefsStore({
-          QuranPrefKeys.mushafLineSpacing: 'wide',
-          QuranPrefKeys.mushafWordSpacing: '',
+          'quran.mushafLineSpacing': '1.60',
+          'quran.mushafWordSpacing': '0.03',
         }),
       );
-      expect(container.read(mushafLineSpacingProvider), MushafSpacing.lineDefault);
-      expect(container.read(mushafWordSpacingProvider), MushafSpacing.wordDefault);
+      expect(container.read(mushafTextSizeProvider), MushafTextSize.normal);
     });
 
-    test('setting the default again removes what was kept', () async {
+    test('setting the normal size again removes what was kept', () async {
       final store = MemoryQuranPrefsStore();
       final container = _container(store);
-      final line = container.read(mushafLineSpacingProvider.notifier);
-      await line.set(1.6);
-      expect(store.get(QuranPrefKeys.mushafLineSpacing), '1.60');
-      await line.reset();
-      expect(store.get(QuranPrefKeys.mushafLineSpacing), isNull);
-      expect(container.read(mushafLineSpacingProvider), MushafSpacing.lineDefault);
+      final size = container.read(mushafTextSizeProvider.notifier);
+      await size.set(0.8);
+      expect(store.get(QuranPrefKeys.mushafTextSize), '0.80');
+      await size.reset();
+      expect(store.get(QuranPrefKeys.mushafTextSize), isNull);
+      expect(container.read(mushafTextSizeProvider), MushafTextSize.normal);
     });
 
     test('setting the same value again writes nothing', () async {
       final store = _CountingStore();
       final container = _container(store);
-      final line = container.read(mushafLineSpacingProvider.notifier);
-      await line.set(1.6);
-      await line.set(1.6);
-      await line.set(1.62);
+      final size = container.read(mushafTextSizeProvider.notifier);
+      await size.set(0.8);
+      await size.set(0.8);
+      await size.set(0.81);
       expect(store.writes, 1);
     });
 
     test('holds for the session even if it cannot be saved', () async {
       final container = _container(_FailingStore());
-      await container.read(mushafWordSpacingProvider.notifier).set(0.03);
-      expect(container.read(mushafWordSpacingProvider), 0.03);
+      await container.read(mushafTextSizeProvider.notifier).set(0.75);
+      expect(container.read(mushafTextSizeProvider), 0.75);
+    });
+  });
+
+  group('where the reader stopped in each surah', () {
+    test('is empty until the reader has moved in a surah', () {
+      final store = MemoryQuranPrefsStore();
+      final container = _container(store);
+      expect(container.read(surahProgressProvider).isEmpty, isTrue);
+      expect(store.get(QuranPrefKeys.surahProgress), isNull);
+    });
+
+    test('is saved in one write for all the surahs, and read back', () async {
+      final store = _CountingStore();
+      final container = _container(store);
+      await container.read(surahProgressProvider.notifier).savePlaces([
+        const AyahRef(2, 142),
+        const AyahRef(3, 5),
+      ]);
+      expect(store.writes, 1);
+      expect(store.get(QuranPrefKeys.surahProgress), '2:142,3:5');
+
+      final next = _container(store);
+      expect(next.read(surahProgressProvider).lastIn(2), const AyahRef(2, 142));
+      expect(next.read(surahProgressProvider).lastIn(3), const AyahRef(3, 5));
+    });
+
+    test('saving what is already there writes nothing', () async {
+      final store = _CountingStore();
+      final container = _container(store);
+      final notifier = container.read(surahProgressProvider.notifier);
+      await notifier.savePlaces([const AyahRef(2, 142)]);
+      await notifier.savePlaces([const AyahRef(2, 142)]);
+      await notifier.savePlaces(const []);
+      expect(store.writes, 1);
+    });
+
+    test('forgetting the last place removes the key', () async {
+      final store = MemoryQuranPrefsStore();
+      final container = _container(store);
+      final notifier = container.read(surahProgressProvider.notifier);
+      await notifier.savePlaces([const AyahRef(2, 142)]);
+      await notifier.forget(2);
+      expect(container.read(surahProgressProvider).isEmpty, isTrue);
+      expect(store.get(QuranPrefKeys.surahProgress), isNull);
+    });
+
+    test('holds for the session even if it cannot be saved', () async {
+      final container = _container(_FailingStore());
+      await container.read(surahProgressProvider.notifier).savePlaces([
+        const AyahRef(5, 10),
+      ]);
+      expect(container.read(surahProgressProvider).lastIn(5), const AyahRef(5, 10));
     });
   });
 }

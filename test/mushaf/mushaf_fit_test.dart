@@ -18,24 +18,106 @@ void main() {
       expect(fit.top, closeTo((2000 - fit.pitch * 15) / 2, 1e-9));
     });
 
-    test('the reader can set how far apart the lines may be', () {
-      MushafFit fit(double factor) => MushafFit.compute(
+    test('the text size changes the letters, never the lines', () {
+      MushafFit fit(double scale) => MushafFit.compute(
+        refSize: 100,
+        widestAtRef: 2000,
+        tightestAtRef: 1900,
+        width: 400,
+        height: 2000,
+        lines: 15,
+        scale: scale,
+      );
+      final normal = fit(1.0);
+      final small = fit(0.7);
+      // The grid is the one of the normal size: the lines stay on their rows,
+      // and the page stays where it is.
+      expect(small.pitch, normal.pitch);
+      expect(small.top, normal.top);
+      // Only the letters changed.
+      expect(small.fontSize, closeTo(normal.fontSize * 0.7, 1e-9));
+      expect(small.baseFontSize, normal.baseFontSize);
+      expect(normal.fontSize, normal.baseFontSize);
+    });
+
+    test('the letters can grow only as far as the widest line has room', () {
+      final fit = MushafFit.compute(
+        refSize: 100,
+        widestAtRef: 2000,
+        tightestAtRef: 1900,
+        width: 400,
+        height: 2000,
+        lines: 15,
+        scale: 1.05,
+      );
+      // 2000 / 1900: the widest line gives up its gaps and no more.
+      expect(fit.maxScale, closeTo(2000 / 1900, 1e-9));
+      expect(fit.fontSize, closeTo(fit.baseFontSize * 1.05, 1e-9));
+
+      final past = MushafFit.compute(
+        refSize: 100,
+        widestAtRef: 2000,
+        tightestAtRef: 1900,
+        width: 400,
+        height: 2000,
+        lines: 15,
+        scale: 1.5,
+      );
+      // Asking for more than there is room for gives the most there is.
+      expect(past.fontSize, closeTo(past.baseFontSize * past.maxScale, 1e-9));
+      // The widest line still fits the width.
+      expect(past.fontSize * 1900 / 100, lessThanOrEqualTo(400));
+    });
+
+    test('a short room has no room to grow in: the lines would crowd', () {
+      final fit = MushafFit.compute(
+        refSize: 100,
+        widestAtRef: 2000,
+        tightestAtRef: 1900,
+        width: 400,
+        height: 300,
+        lines: 15,
+        scale: 1.05,
+      );
+      expect(fit.maxScale, 1);
+      expect(fit.fontSize, fit.baseFontSize);
+      // It can still be made smaller.
+      final small = MushafFit.compute(
+        refSize: 100,
+        widestAtRef: 2000,
+        tightestAtRef: 1900,
+        width: 400,
+        height: 300,
+        lines: 15,
+        scale: 0.8,
+      );
+      expect(small.fontSize, closeTo(small.baseFontSize * 0.8, 1e-9));
+      expect(small.pitch, fit.pitch);
+    });
+
+    test('without the tight measure there is no room to grow', () {
+      final fit = MushafFit.compute(
         refSize: 100,
         widestAtRef: 2000,
         width: 400,
         height: 2000,
         lines: 15,
-        pitchFactor: factor,
+        scale: 1.05,
       );
-      final close = fit(1.6);
-      final wide = fit(2.6);
-      // The glyphs do not depend on it: only the room between the lines does.
-      expect(close.fontSize, wide.fontSize);
-      expect(close.pitch, closeTo(close.fontSize * 1.6, 1e-9));
-      expect(wide.pitch, closeTo(wide.fontSize * 2.6, 1e-9));
-      expect(close.pitch, lessThan(wide.pitch));
-      // The page stays centered either way.
-      expect(close.top, closeTo((2000 - close.pitch * 15) / 2, 1e-9));
+      expect(fit.maxScale, 1);
+      expect(fit.fontSize, fit.baseFontSize);
+    });
+
+    test('a size that is not a number is the normal size', () {
+      final fit = MushafFit.compute(
+        refSize: 100,
+        widestAtRef: 2000,
+        width: 400,
+        height: 2000,
+        lines: 15,
+        scale: double.nan,
+      );
+      expect(fit.fontSize, fit.baseFontSize);
     });
 
     test('a short room shrinks the glyphs instead of crowding the lines', () {

@@ -90,6 +90,13 @@ Finder _word(int page, int line, [String word = 'a']) =>
 
 Finder _barButton(String label) => find.widgetWithText(TextButton, label);
 
+/// The canvas of [page]. The pages next to the one in view are built too (so a
+/// swipe never builds a page in the middle of a drag), so there is more than one
+/// canvas on screen.
+Finder _canvasOf(int page) => find.byWidgetPredicate(
+  (widget) => widget is MushafPageCanvas && widget.page.number == page,
+);
+
 /// A tap on the empty room of a Mushaf page (the pages of the tests hold a few
 /// lines at the top, so the middle of the window is empty; the selection bar
 /// sits at the foot).
@@ -115,9 +122,9 @@ void main() {
       );
 
       expect(find.byType(ReadingOptionsSheet), findsOneWidget);
-      // The view on screen is the saved one, so the sheet has the spacing.
+      // The view on screen is the saved one, so the sheet has the text size.
       expect(prefs.get(QuranPrefKeys.view), QuranView.mushaf.name);
-      expect(find.text('Mushaf spacing'), findsOneWidget);
+      expect(find.text('Mushaf text size'), findsOneWidget);
     });
 
     testReader('stay closed when nothing asks', (tester) async {
@@ -144,7 +151,7 @@ void main() {
       expect(find.text('106 / 604'), findsOneWidget);
       expect(tester.getSize(find.byType(ReaderBar)).height, ReaderBar.height);
 
-      expect(find.byType(MushafPageCanvas), findsOneWidget);
+      expect(_canvasOf(106), findsOneWidget);
       for (final line in [1, 2, 3]) {
         expect(_word(106, line), findsOneWidget, reason: 'line $line');
       }
@@ -163,7 +170,7 @@ void main() {
     testReader('gives the page the room under the two lines', (tester) async {
       useWindow(tester, _window);
       await _open(tester, _reader(const ReadPage(106)));
-      final canvas = tester.getRect(find.byType(MushafPageCanvas));
+      final canvas = tester.getRect(_canvasOf(106));
       expect(canvas.top, ReaderBar.height + ContextLineBar.height);
       expect(canvas.bottom, _window.height);
     });
@@ -222,7 +229,11 @@ void main() {
     testReader('is drawn as Unicode text with the text font', (tester) async {
       await open(tester, 'MushafHafs');
       expect(_word(106, 1), findsOneWidget);
-      expect(find.text('e1'), findsOneWidget); // the end mark, from its text
+      // The end mark, from its text (the pages next to this one have theirs).
+      expect(
+        find.descendant(of: _canvasOf(106), matching: find.text('e1')),
+        findsOneWidget,
+      );
       expect(_word(106, 1, 'b'), findsNothing); // not the page-font glyph
       expect(tester.takeException(), isNull);
     });
@@ -297,7 +308,7 @@ void main() {
       useWindow(tester, const Size(320, 568));
       await _open(tester, _reader(const ReadPage(106), textScale: 2));
       expect(tester.takeException(), isNull);
-      expect(find.byType(MushafPageCanvas), findsOneWidget);
+      expect(_canvasOf(106), findsOneWidget);
     });
 
     testWidgets('a full 15-line page of uneven lines, in small and big rooms', (tester) async {
@@ -353,6 +364,80 @@ void main() {
     });
   });
 
+  group('the text size of the Mushaf', () {
+    final page = MushafPage.parse(
+      '{"page": 300, "lines": {'
+      '"1": {"type": "ayah", "alignment": "justified", "data": ["aa", "bbb", "c"]},'
+      '"2": {"type": "ayah", "alignment": "justified", "data": ["dd", "eee", "f"]},'
+      '"3": {"type": "ayah", "alignment": "justified", "data": ["gg", "hhh", "i"]}'
+      '}}',
+    );
+
+    Future<({List<double> centers, List<double> widths, double size})> draw(
+      WidgetTester tester,
+      double scale,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SizedBox(
+              width: 360,
+              height: 640,
+              child: MushafPageCanvas(
+                page: page,
+                fontFamily: 'none',
+                textScale: scale,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final rows = find.descendant(
+        of: find.byType(MushafPageCanvas),
+        matching: find.byType(Row),
+      );
+      expect(rows, findsNWidgets(3));
+      return (
+        centers: [for (var i = 0; i < 3; i++) tester.getCenter(rows.at(i)).dy],
+        widths: [for (var i = 0; i < 3; i++) tester.getSize(rows.at(i)).width],
+        size: tester.widget<Text>(find.text('aa')).style!.fontSize!,
+      );
+    }
+
+    testWidgets('a smaller size makes the letters smaller and moves no line', (
+      tester,
+    ) async {
+      final normal = await draw(tester, 1.0);
+      final small = await draw(tester, 0.7);
+
+      expect(tester.takeException(), isNull);
+      expect(small.size, closeTo(normal.size * 0.7, 1e-6));
+      for (var i = 0; i < 3; i++) {
+        // The same row ...
+        expect(small.centers[i], closeTo(normal.centers[i], 1e-6), reason: 'line $i');
+        // ... and the same two ends: the words are spread over the same width.
+        expect(small.widths[i], closeTo(normal.widths[i], 1e-6), reason: 'line $i');
+      }
+    });
+
+    testWidgets('a bigger size never overflows a line', (tester) async {
+      final normal = await draw(tester, 1.0);
+      final big = await draw(tester, 1.05);
+
+      expect(tester.takeException(), isNull);
+      // As big as the page has room for (never smaller than the normal size).
+      expect(big.size, greaterThanOrEqualTo(normal.size));
+      for (var i = 0; i < 3; i++) {
+        expect(big.centers[i], closeTo(normal.centers[i], 1e-6), reason: 'line $i');
+      }
+    });
+  });
+
   group('the reading line', () {
     testReader('a tap on the empty page clears it away, and brings it back', (tester) async {
       useWindow(tester, _window);
@@ -362,7 +447,7 @@ void main() {
       await _tapEmptyRoom(tester);
       expect(find.byType(ReaderBar), findsNothing);
       expect(find.byType(ContextLineBar), findsNothing);
-      expect(tester.getRect(find.byType(MushafPageCanvas)).top, 0);
+      expect(tester.getRect(_canvasOf(106)).top, 0);
 
       await _tapEmptyRoom(tester);
       expect(find.byType(ReaderBar), findsOneWidget);
@@ -425,7 +510,7 @@ void main() {
       useWindow(tester, _window);
       final prefs = MemoryQuranPrefsStore();
       await _open(tester, _reader(const ReadPage(106), prefs: prefs));
-      expect(find.byType(MushafPageCanvas), findsOneWidget);
+      expect(_canvasOf(106), findsOneWidget);
       expect(find.byType(WordsStreamView), findsNothing);
 
       await tester.tap(find.text('Words'));
@@ -438,7 +523,7 @@ void main() {
 
       await tester.tap(find.text('Mushaf'));
       await tester.pumpAndSettle();
-      expect(find.byType(MushafPageCanvas), findsOneWidget);
+      expect(_canvasOf(106), findsOneWidget);
       expect(find.byType(WordsStreamView), findsNothing);
       expect(_word(106, 1), findsOneWidget);
       expect(prefs.get(QuranPrefKeys.view), 'mushaf');
@@ -913,37 +998,51 @@ void main() {
 
   group('a unit opened in the reader', () {
     final firstPage = STable.firstPageOf(5);
-    final pageCount = STable.lastPageOf(5) - firstPage + 1;
 
-    testReader('an s opens on its own first page and counts its pages', (tester) async {
+    testReader('an s opens on its own first page, out of 604', (tester) async {
       useWindow(tester, _window);
       await _open(tester, _reader(const ReadSurah(5)));
 
-      expect(find.byType(MushafPageCanvas), findsOneWidget);
+      expect(_canvasOf(firstPage), findsOneWidget);
       expect(firstPage, 106);
-      expect(find.text('106 (1/$pageCount)'), findsOneWidget);
+      // The Mushaf is the whole Quran: the position is never "page x of the s".
+      expect(find.text('106 / 604'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testReader('the arrows stop at the first and the last page of the unit', (tester) async {
+    testReader('the arrows go on past the last page of the unit, and back past the first', (
+      tester,
+    ) async {
       useWindow(tester, _window);
       await _open(tester, _reader(const ReadRange(106, 108)));
-      expect(find.text('106 (1/3)'), findsOneWidget);
+      expect(find.text('106 / 604'), findsOneWidget);
+      // The range is not a wall: both arrows are there on its first page.
+      expect(find.byTooltip('Previous'), findsOneWidget);
+      expect(find.byTooltip('Next'), findsOneWidget);
+
+      for (final page in [107, 108, 109]) {
+        await tester.tap(find.byTooltip('Next'));
+        await tester.pumpAndSettle();
+        expect(find.text('$page / 604'), findsOneWidget);
+        expect(_word(page, 1), findsOneWidget);
+      }
+      expect(find.byTooltip('Previous'), findsOneWidget);
+      expect(find.byTooltip('Next'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Previous'));
+      await tester.pumpAndSettle();
+      expect(find.text('108 / 604'), findsOneWidget);
+    });
+
+    testReader('the arrows stop only at the two ends of the Quran', (tester) async {
+      useWindow(tester, _window);
+      await _open(tester, _reader(const ReadPage(1)));
       expect(find.byTooltip('Previous'), findsNothing);
       expect(find.byTooltip('Next'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Next'));
-      await tester.pumpAndSettle();
-      expect(find.text('107 (2/3)'), findsOneWidget);
-      expect(find.byTooltip('Previous'), findsOneWidget);
-      expect(find.byTooltip('Next'), findsOneWidget);
-
-      await tester.tap(find.byTooltip('Next'));
-      await tester.pumpAndSettle();
-      expect(find.text('108 (3/3)'), findsOneWidget);
+      await _open(tester, _reader(const ReadPage(604)));
       expect(find.byTooltip('Previous'), findsOneWidget);
       expect(find.byTooltip('Next'), findsNothing);
-      expect(_word(108, 1), findsOneWidget);
     });
 
     testReader('the whole book keeps its page number out of 604', (tester) async {
@@ -952,30 +1051,54 @@ void main() {
       expect(find.text('106 / ${BrowseIndex.pageCount}'), findsOneWidget);
     });
 
-    testReader('after the last page there is a card, and it frees the reader', (tester) async {
+    testReader('a swipe past the last page of an s goes to the next page, with no card', (
+      tester,
+    ) async {
       useWindow(tester, _window);
       // Al-Fatihah is page 1 only.
       await _open(tester, _reader(const ReadSurah(1)));
-      expect(find.text('1 (1/1)'), findsOneWidget);
+      expect(find.text('1 / 604'), findsOneWidget);
 
       await tester.fling(find.byType(PageView), const Offset(600, 0), 2000);
       await tester.pumpAndSettle();
-      expect(find.text('End of s 1 · continue to s 2'), findsOneWidget);
-
-      await tester.tap(find.text('End of s 1 · continue to s 2'));
-      await tester.pumpAndSettle();
-      // The limit is gone: the pages go on, out of 604.
-      expect(find.text('End of s 1 · continue to s 2'), findsNothing);
+      expect(find.textContaining('End of'), findsNothing);
+      expect(find.textContaining('continue to'), findsNothing);
       expect(find.text('2 / 604'), findsOneWidget);
       expect(_word(2, 1), findsOneWidget);
     });
 
-    testReader('the end card of a range or a part says "keep reading"', (tester) async {
+    testReader('a swipe past the last page of a range or a part goes on too', (tester) async {
       useWindow(tester, _window);
       await _open(tester, _reader(const ReadRange(106, 106)));
       await tester.fling(find.byType(PageView), const Offset(600, 0), 2000);
       await tester.pumpAndSettle();
-      expect(find.text('End of this part · keep reading'), findsOneWidget);
+      expect(find.textContaining('keep reading'), findsNothing);
+      expect(find.text('107 / 604'), findsOneWidget);
+    });
+
+    testReader('a swipe the other way goes back past the first page of the unit', (
+      tester,
+    ) async {
+      useWindow(tester, _window);
+      await _open(tester, _reader(const ReadRange(106, 107)));
+      await tester.fling(find.byType(PageView), const Offset(-600, 0), 2000);
+      await tester.pumpAndSettle();
+      expect(find.text('105 / 604'), findsOneWidget);
+      expect(_word(105, 1), findsOneWidget);
+    });
+
+    testReader('the pages next to the one in view are already there', (tester) async {
+      useWindow(tester, _window);
+      final source = TestMushafSource();
+      await _open(tester, _reader(const ReadPage(106), source: source));
+      // Loaded ahead, two each side, so a page turned to is never a spinner.
+      for (final page in [104, 105, 107, 108]) {
+        expect(
+          source.pagesAsked,
+          contains(page),
+          reason: 'page $page was asked for ahead of time',
+        );
+      }
     });
 
     testReader('in the words a range ends with "Keep reading", which frees the reader', (tester) async {
@@ -1033,6 +1156,151 @@ void main() {
 
       // The first ayah that starts on page 106, in the view it was read in.
       expect(prefs.get(QuranPrefKeys.lastRead), '4:176|mushaf');
+    });
+
+    testReader('a surah that was only opened is not saved as read', (tester) async {
+      useWindow(tester, _window);
+      final prefs = MemoryQuranPrefsStore();
+      final shown = ValueNotifier<bool>(true);
+      addTearDown(shown.dispose);
+      await _open(
+        tester,
+        testApp(
+          prefs: prefs,
+          home: ValueListenableBuilder<bool>(
+            valueListenable: shown,
+            builder: (context, on, child) => on
+                ? const ReaderPage(request: ReadPage(106))
+                : const SizedBox.shrink(),
+          ),
+        ),
+      );
+      shown.value = false;
+      await tester.pump();
+      await tester.pump();
+
+      // The place of the visit is saved for Continue, but no surah was read in.
+      expect(prefs.get(QuranPrefKeys.lastRead), '4:176|mushaf');
+      expect(prefs.get(QuranPrefKeys.surahProgress), isNull);
+    });
+
+    testReader('the place in a surah is saved once the reader has moved in it', (
+      tester,
+    ) async {
+      useWindow(tester, _window);
+      final prefs = MemoryQuranPrefsStore();
+      final shown = ValueNotifier<bool>(true);
+      addTearDown(shown.dispose);
+      await _open(
+        tester,
+        testApp(
+          prefs: prefs,
+          home: ValueListenableBuilder<bool>(
+            valueListenable: shown,
+            builder: (context, on, child) => on
+                ? const ReaderPage(request: ReadPage(106))
+                : const SizedBox.shrink(),
+          ),
+        ),
+      );
+      // One page on: page 107 starts inside the s 5.
+      await tester.fling(find.byType(PageView), const Offset(600, 0), 2000);
+      await tester.pumpAndSettle();
+      expect(find.text('107 / 604'), findsOneWidget);
+
+      shown.value = false;
+      await tester.pump();
+      await tester.pump();
+
+      expect(prefs.get(QuranPrefKeys.surahProgress), startsWith('5:'));
+    });
+
+    testReader('entering a surah offers to skip to where it was left, and goes there', (
+      tester,
+    ) async {
+      useWindow(tester, _window);
+      await _open(
+        tester,
+        _reader(
+          const ReadSurah(5),
+          prefs: MemoryQuranPrefsStore({QuranPrefKeys.surahProgress: '5:50'}),
+        ),
+      );
+      expect(find.text('You stopped at 5:50'), findsOneWidget);
+      expect(find.text('Skip to it'), findsOneWidget);
+      expect(find.text('106 / 604'), findsOneWidget);
+
+      await tester.tap(find.text('Skip to it'));
+      await tester.pumpAndSettle();
+
+      // The chip is gone and the Mushaf is on the page of the ayah.
+      expect(find.text('You stopped at 5:50'), findsNothing);
+      expect(find.text('${_pageOf(const AyahRef(5, 50))} / 604'), findsOneWidget);
+    });
+
+    testReader('the offer goes away by itself when it is ignored', (tester) async {
+      useWindow(tester, _window);
+      await _open(
+        tester,
+        _reader(
+          const ReadSurah(5),
+          prefs: MemoryQuranPrefsStore({QuranPrefKeys.surahProgress: '5:50'}),
+        ),
+      );
+      expect(find.text('You stopped at 5:50'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.text('You stopped at 5:50'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('You stopped at 5:50'), findsNothing);
+      // The reader stayed where it opened.
+      expect(find.text('106 / 604'), findsOneWidget);
+    });
+
+    testReader('the close button takes the offer away', (tester) async {
+      useWindow(tester, _window);
+      await _open(
+        tester,
+        _reader(
+          const ReadSurah(5),
+          prefs: MemoryQuranPrefsStore({QuranPrefKeys.surahProgress: '5:50'}),
+        ),
+      );
+      await tester.tap(find.byTooltip('Dismiss'));
+      await tester.pumpAndSettle();
+      expect(find.text('You stopped at 5:50'), findsNothing);
+      expect(find.text('106 / 604'), findsOneWidget);
+    });
+
+    testReader('there is no offer when nothing was left, or only the start', (
+      tester,
+    ) async {
+      useWindow(tester, _window);
+      await _open(tester, _reader(const ReadSurah(5)));
+      expect(find.textContaining('You stopped at'), findsNothing);
+
+      await _open(
+        tester,
+        _reader(
+          const ReadSurah(5),
+          prefs: MemoryQuranPrefsStore({QuranPrefKeys.surahProgress: '5:1'}),
+        ),
+      );
+      expect(find.textContaining('You stopped at'), findsNothing);
+    });
+
+    testReader('a page or an ayah opened directly makes no offer', (tester) async {
+      useWindow(tester, _window);
+      await _open(
+        tester,
+        _reader(
+          const ReadPage(106),
+          prefs: MemoryQuranPrefsStore({QuranPrefKeys.surahProgress: '5:50'}),
+        ),
+      );
+      expect(find.textContaining('You stopped at'), findsNothing);
     });
 
     testReader('the place is saved when the app is paused', (tester) async {

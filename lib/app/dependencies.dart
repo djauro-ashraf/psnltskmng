@@ -86,41 +86,16 @@ Future<List<Override>> buildOverrides() async {
     chatStore = FileChatStore(Directory('${documents.path}/ask'));
   }
 
-  // AI planner: the switch, provider and model come from the app's own
-  // settings; the key lives in secure storage. The planner reads the runtime
-  // every time a plan is asked for (from the next plan on).
+  // The reads below do not depend on one another, so they run together instead
+  // of one after the other: the app shows its first screen as soon as the
+  // slowest of them is done, not when all of them are. (The secure storage
+  // reads in particular each take a platform round trip.)
   final settingsRepo = SettingsRepositoryImpl(SettingsLocalDataSource(prefs));
   final appSettings = settingsRepo.load();
   final ApiKeyStore keyStore = SecureApiKeyStore();
-  final aiRuntime = AiRuntime(
-    enabled: appSettings.aiEnabled,
-    providerId: appSettings.aiProvider,
-    models: appSettings.aiModels,
-    providersWithKey: {
-      for (final provider in aiProviderInfos)
-        if (await _hasKey(keyStore, provider.id)) provider.id,
-    },
-  );
-
-  final memo = MemoController(store: memoStore, legacy: legacyReader);
-  await memo.load();
-
-  // Reading evidence (the time spent on each page, for the suggested log): its
-  // own file, never part of the log or of a backup.
-  final reading = ReadingController(store: readingStore);
-  await reading.load(
-    Day.fromDateTime(DateTime.now()),
-    keepDays: memo.data.settings.readKeepDays,
-  );
-
-  // Notes: their own store and controller. The only thing read from the
-  // memorisation side is the log (the R of a day), to judge the "I remembered"
-  // taps at day end; nothing flows back.
-  final notes = NotesController(
-    store: noteStore,
-    dayLog: dayLogReaderOf(() => memo),
-  );
-  await notes.load();
+  final keyChecks = Future.wait([
+    for (final provider in aiProviderInfos) _hasKey(keyStore, provider.id),
+  ]);
 
   // Google Drive backup: the sign-in (refresh token in the secure store) and the
   // one backup file in the app's own hidden Drive folder. The OAuth client comes
@@ -138,7 +113,48 @@ Future<List<Override>> buildOverrides() async {
     auth: driveAuth,
     files: DriveFileApi(client: httpClient, accessToken: driveAuth.accessToken),
   );
-  await _reconcileDriveSetting(settingsRepo, driveAuth);
+  // The settings follow the sign-in kept on this device (one more secure
+  // storage read, started now and waited for below).
+  final driveReconciled = _reconcileDriveSetting(settingsRepo, driveAuth);
+
+  final memo = MemoController(store: memoStore, legacy: legacyReader);
+  // Reading evidence (the time spent on each page, for the suggested log): its
+  // own file, never part of the log or of a backup. It is pruned by the number
+  // of days the settings keep, so it waits for the log to be read.
+  final reading = ReadingController(store: readingStore);
+  final memoAndReading = () async {
+    await memo.load();
+    await reading.load(
+      Day.fromDateTime(DateTime.now()),
+      keepDays: memo.data.settings.readKeepDays,
+    );
+  }();
+
+  // Notes: their own store and controller. The only thing read from the
+  // memorisation side is the log (the R of a day), to judge the "I remembered"
+  // taps at day end; nothing flows back.
+  final notes = NotesController(
+    store: noteStore,
+    dayLog: dayLogReaderOf(() => memo),
+  );
+  final notesLoad = notes.load();
+
+  await Future.wait<void>([memoAndReading, notesLoad, driveReconciled]);
+
+  // AI planner: the switch, provider and model come from the app's own
+  // settings; the key lives in secure storage. The planner reads the runtime
+  // every time a plan is asked for (from the next plan on).
+  final keyFlags = await keyChecks;
+  final aiRuntime = AiRuntime(
+    enabled: appSettings.aiEnabled,
+    providerId: appSettings.aiProvider,
+    models: appSettings.aiModels,
+    providersWithKey: {
+      for (var i = 0; i < aiProviderInfos.length; i++)
+        if (keyFlags[i]) aiProviderInfos[i].id,
+    },
+  );
+
   // A reader who never chose how to read opens in Details (the Quran view is
   // Mushaf until something says otherwise, so the first run says it here, once;
   // a choice made before is kept as it is).

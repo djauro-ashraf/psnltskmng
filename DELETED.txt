@@ -173,3 +173,16 @@ The originals are still in the zip you uploaded (psnltskmng-main (4).zip).
 
 ## This round
   - Nothing else was deleted. Added only (the self-explaining number control, rules presets and preview, status sheet and guide page, first-run card).
+
+## Round: Mushaf without blocks, text size, Today entry, per-surah last read
+  - lib/mushaf/models/mushaf_spacing.dart (and test/mushaf/mushaf_spacing_test.dart): the "between lines" and "between words" sliders of the Mushaf. Replaced by lib/mushaf/models/mushaf_text_size.dart: one text-size setting that changes the size of the letters and moves no line.
+  - lib/features/browse/presentation/widgets/mushaf_reader.dart: the end-of-unit card (_EndCard) and the unit limit of the pager. The Mushaf always has the 604 pages; a swipe goes to the next or the previous page whatever the reader was opened on.
+  - Preferences no longer read (left in the device's storage, harmless): quran.mushafLineSpacing, quran.mushafWordSpacing.
+
+## Replaced text (this round)
+  - lib/l10n/app_en.arb, app_fr.arb and the generated app_localizations*.dart:
+      removed  readerMushafSpacing, readerLineSpacing, readerWordSpacing, readerSpacingHint, readerSpacingReset
+      added    readerMushafTextSize, readerMushafTextSizeHint, readerMushafTextSizeReset,
+               readerResumeTitle, readerResumeAction, readerResumeDismiss,
+               todayReadQuran, todayContinueReading, todayContinueDetail
+      (The keys readerEndOfS, readerEndOfCh, readerEndOfJuz and readerEndOfPart are now unused; readerEndOfQuran is still used by Words. They were left in the ARB files.)

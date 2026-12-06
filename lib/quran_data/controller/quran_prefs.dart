@@ -1,10 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:personaltskmng/mushaf/models/mushaf_spacing.dart';
+import 'package:personaltskmng/domain/reference/quran_divisions.dart';
+import 'package:personaltskmng/mushaf/models/mushaf_text_size.dart';
 import 'package:personaltskmng/quran_data/models/ayah_copy.dart';
 import 'package:personaltskmng/quran_data/models/ayah_sections.dart';
 import 'package:personaltskmng/quran_data/models/quran_view.dart';
 import 'package:personaltskmng/quran_data/models/unit_edges.dart';
 import 'package:personaltskmng/quran_data/models/reader_entry.dart';
+import 'package:personaltskmng/quran_data/models/surah_progress.dart';
 import 'package:personaltskmng/quran_data/models/words_stream.dart';
 import 'package:personaltskmng/quran_data/quran_data_config.dart';
 
@@ -82,13 +84,12 @@ abstract final class QuranPrefKeys {
   /// The reading speed in words per minute for auto-read.
   static const String wordsPerMinute = 'quran.wpm';
 
-  /// The distance between the lines of the Mushaf, in font sizes (see
-  /// [MushafSpacing]); absent while it is the default.
-  static const String mushafLineSpacing = 'quran.mushafLineSpacing';
+  /// The size of the letters of the Mushaf, as a factor of the fitted size
+  /// (see [MushafTextSize]); absent while it is the normal size.
+  static const String mushafTextSize = 'quran.mushafTextSize';
 
-  /// The gap between the words of the Mushaf, in font sizes; absent while it
-  /// is the default.
-  static const String mushafWordSpacing = 'quran.mushafWordSpacing';
+  /// Where the reader stopped in each surah (see [SurahProgress.encode]).
+  static const String surahProgress = 'quran.surahProgress';
 }
 
 /// The value of the translation choice that means "no translation". It is not
@@ -289,65 +290,37 @@ final rukuTicksProvider = NotifierProvider<RukuTicksNotifier, bool>(
   RukuTicksNotifier.new,
 );
 
-/// A spacing of the Mushaf page, in font sizes, kept as a number. Nothing is
-/// kept while it is the default, so the default can still be improved later
-/// for a reader who never chose.
-abstract class _SpacingNotifier extends Notifier<double> {
-  String get key;
-  double get fallback;
-  double snap(double value);
-
+/// The size of the letters of the Mushaf page, kept as a number. Nothing is
+/// kept while it is the normal size, so the normal size can still be improved
+/// later for a reader who never chose.
+class MushafTextSizeNotifier extends Notifier<double> {
   @override
   double build() {
     final stored = double.tryParse(
-      ref.watch(quranPrefsStoreProvider).get(key) ?? '',
+      ref.watch(quranPrefsStoreProvider).get(QuranPrefKeys.mushafTextSize) ??
+          '',
     );
-    return stored == null ? fallback : snap(stored);
+    return stored == null ? MushafTextSize.normal : MushafTextSize.snap(stored);
   }
 
   Future<void> set(double value) async {
-    final next = snap(value);
+    final next = MushafTextSize.snap(value);
     if (next == state) return;
     state = next;
-    await _save(ref, key, next == fallback ? null : next.toStringAsFixed(2));
+    await _save(
+      ref,
+      QuranPrefKeys.mushafTextSize,
+      next == MushafTextSize.normal ? null : next.toStringAsFixed(2),
+    );
   }
 
-  /// Back to the default.
-  Future<void> reset() => set(fallback);
+  /// Back to the normal size.
+  Future<void> reset() => set(MushafTextSize.normal);
 }
 
-/// The distance between the lines of the Mushaf page.
-class MushafLineSpacingNotifier extends _SpacingNotifier {
-  @override
-  String get key => QuranPrefKeys.mushafLineSpacing;
-
-  @override
-  double get fallback => MushafSpacing.lineDefault;
-
-  @override
-  double snap(double value) => MushafSpacing.snapLine(value);
-}
-
-final mushafLineSpacingProvider =
-    NotifierProvider<MushafLineSpacingNotifier, double>(
-      MushafLineSpacingNotifier.new,
-    );
-
-/// The gap between the words of the Mushaf page.
-class MushafWordSpacingNotifier extends _SpacingNotifier {
-  @override
-  String get key => QuranPrefKeys.mushafWordSpacing;
-
-  @override
-  double get fallback => MushafSpacing.wordDefault;
-
-  @override
-  double snap(double value) => MushafSpacing.snapWord(value);
-}
-
-final mushafWordSpacingProvider =
-    NotifierProvider<MushafWordSpacingNotifier, double>(
-      MushafWordSpacingNotifier.new,
+final mushafTextSizeProvider =
+    NotifierProvider<MushafTextSizeNotifier, double>(
+      MushafTextSizeNotifier.new,
     );
 
 /// The last ayah read and the view it was read in, for the Continue row of
@@ -368,6 +341,46 @@ class LastReadNotifier extends Notifier<LastRead?> {
 final lastReadProvider = NotifierProvider<LastReadNotifier, LastRead?>(
   LastReadNotifier.new,
 );
+
+/// Where the reader stopped in each surah. Saved with the last place (when the
+/// reader pauses or leaves), in one write, never on a scroll tick.
+class SurahProgressNotifier extends Notifier<SurahProgress> {
+  @override
+  SurahProgress build() => SurahProgress.decode(
+    ref.watch(quranPrefsStoreProvider).get(QuranPrefKeys.surahProgress),
+  );
+
+  /// Sets the surah of each of [places] to that ayah and saves once. Nothing
+  /// is written when nothing changed.
+  Future<void> savePlaces(Iterable<AyahRef> places) async {
+    final next = state.withPlaces(places);
+    if (next == state) return;
+    state = next;
+    await _save(
+      ref,
+      QuranPrefKeys.surahProgress,
+      next.isEmpty ? null : next.encode(),
+    );
+  }
+
+  /// Forgets where the reader stopped in [surah] (it was finished, or the
+  /// reader is starting it over).
+  Future<void> forget(int surah) async {
+    final next = state.without(surah);
+    if (next == state) return;
+    state = next;
+    await _save(
+      ref,
+      QuranPrefKeys.surahProgress,
+      next.isEmpty ? null : next.encode(),
+    );
+  }
+}
+
+final surahProgressProvider =
+    NotifierProvider<SurahProgressNotifier, SurahProgress>(
+      SurahProgressNotifier.new,
+    );
 
 /// The remembered choice of copy recipe.
 class CopyRecipeNotifier extends Notifier<CopyRecipe> {

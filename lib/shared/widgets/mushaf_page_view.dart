@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:personaltskmng/core/constants/app_spacing.dart';
@@ -8,13 +6,14 @@ import 'package:personaltskmng/mushaf/controller/mushaf_providers.dart';
 import 'package:personaltskmng/mushaf/data/mushaf_source.dart';
 import 'package:personaltskmng/mushaf/models/mushaf_fit.dart';
 import 'package:personaltskmng/mushaf/models/mushaf_page.dart';
-import 'package:personaltskmng/mushaf/models/mushaf_spacing.dart';
+import 'package:personaltskmng/mushaf/models/mushaf_text_size.dart';
 import 'package:personaltskmng/mushaf/models/page_ayahs.dart';
 import 'package:personaltskmng/mushaf/models/page_ticks.dart';
 import 'package:personaltskmng/quran_data/controller/quran_prefs.dart';
 import 'package:personaltskmng/quran_data/controller/quran_providers.dart';
 import 'package:personaltskmng/shared/extensions/l10n_x.dart';
 import 'package:personaltskmng/shared/widgets/division_labels.dart';
+import 'package:personaltskmng/shared/widgets/mushaf_metrics.dart';
 import 'package:personaltskmng/shared/widgets/quran_notice.dart';
 
 /// One page of the Quran, drawn the way the printed Madinah mushaf has it:
@@ -54,8 +53,7 @@ class MushafPageView extends ConsumerWidget {
     final l10n = context.l10n;
     final textFont = ref.watch(mushafTextFontProvider).value;
     final showRukus = ref.watch(rukuTicksProvider);
-    final lineSpacing = ref.watch(mushafLineSpacingProvider);
-    final wordSpacing = ref.watch(mushafWordSpacingProvider);
+    final textScale = ref.watch(mushafTextSizeProvider);
     final ticks = <PageTick>[
       for (final tick
           in ref.watch(pageTicksProvider(page)).value ?? const <PageTick>[])
@@ -71,8 +69,7 @@ class MushafPageView extends ConsumerWidget {
               page: page,
               fontFamily: fontFamily,
               textFontFamily: textFont,
-              lineSpacing: lineSpacing,
-              wordGap: wordSpacing,
+              textScale: textScale,
               ticks: ticks,
               selectedAyah: selectedAyah,
               onAyahTap: onAyahTap,
@@ -91,15 +88,16 @@ class MushafPageView extends ConsumerWidget {
 }
 
 /// A loaded page, fitted to the room it is given: the glyphs are sized so the
-/// widest line fills the width, and the lines are spread over the height.
+/// widest line fills the width, and the lines are spread over the height. The
+/// reader's text size scales the letters inside that grid, and the grid (the
+/// rows of the lines, the two ends of each line) stays where it is.
 class MushafPageCanvas extends StatelessWidget {
   const MushafPageCanvas({
     super.key,
     required this.page,
     required this.fontFamily,
     this.textFontFamily,
-    this.lineSpacing = MushafSpacing.lineDefault,
-    this.wordGap = MushafSpacing.wordDefault,
+    this.textScale = MushafTextSize.normal,
     this.ticks = const [],
     this.selectedAyah,
     this.onAyahTap,
@@ -126,11 +124,9 @@ class MushafPageCanvas extends StatelessWidget {
   /// The Unicode font of the banner and the basmallah (null: the platform's).
   final String? textFontFamily;
 
-  /// The farthest a line may be from the next, and the gap kept between the
-  /// words of the widest line, both in font sizes (the reader's choice, see
-  /// [MushafSpacing]).
-  final double lineSpacing;
-  final double wordGap;
+  /// The reader's text size (see [MushafTextSize]): 1 is the page as it is
+  /// fitted. The lines never move with it; only the letters inside them do.
+  final double textScale;
 
   /// The basmallah, as the Hafs text spells it.
   static const String basmallah = 'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ';
@@ -232,53 +228,23 @@ class MushafPageCanvas extends StatelessWidget {
   /// The room kept on each side of the page (was [AppSpacing.md], 12).
   static const double _sideRoom = 6;
 
-  /// Draws the widest line at a reference size to find the size that fills the
-  /// width.
+  /// Finds the size that fills the width with the widest line (the page's
+  /// measure is kept, see [MushafMetrics]) and applies the reader's text size.
   MushafFit _measure(double width, double height) {
-    const refSize = 100.0;
-    var widest = 0.0;
-    for (final line in page.lines) {
-      if (line.type != MushafLineType.ayah || line.words.isEmpty) continue;
-      widest = math.max(widest, _naturalWidth(line, refSize));
-    }
+    final metrics = MushafMetrics.of(page, fontFamily, textFontFamily);
     return MushafFit.compute(
-      refSize: refSize,
-      widestAtRef: widest,
+      refSize: MushafMetrics.refSize,
+      widestAtRef: metrics.widest(MushafFit.wordGapEm),
+      tightestAtRef: metrics.widest(MushafFit.tightGapEm),
       width: width,
       height: height,
       lines: page.lines.length,
-      pitchFactor: lineSpacing,
+      scale: textScale,
     );
   }
 
-  /// What is drawn for each word of a line, and with which font: the glyph with
-  /// the font of the page, except the end mark of an ayah, which is Unicode text
-  /// drawn with the text font (when it is downloaded; else the glyph is used).
-  List<_DrawnWord> _wordsOf(MushafLine line) => [
-    for (var i = 0; i < line.words.length; i++)
-      if (textFontFamily != null && line.endMarks.containsKey(i))
-        _DrawnWord(line.endMarks[i]!, textFontFamily)
-      else
-        _DrawnWord(line.words[i], fontFamily),
-  ];
-
-  double _naturalWidth(MushafLine line, double size) {
-    final words = _wordsOf(line);
-    var total = 0.0;
-    for (final word in words) {
-      final painter = TextPainter(
-        text: TextSpan(
-          text: word.text,
-          style: TextStyle(fontFamily: word.family, fontSize: size),
-        ),
-        textDirection: TextDirection.rtl,
-        textScaler: TextScaler.noScaling,
-      )..layout();
-      total += painter.width;
-      painter.dispose();
-    }
-    return total + (words.length - 1) * size * wordGap;
-  }
+  List<DrawnWord> _wordsOf(MushafLine line) =>
+      MushafMetrics.wordsOf(line, fontFamily, textFontFamily);
 
   Widget _buildLine(
     MushafLine line,
@@ -302,7 +268,7 @@ class MushafPageCanvas extends StatelessWidget {
           onAyahTap: onAyahTap,
           stretched: !line.centered,
           width: width,
-          wordGap: wordGap,
+          wordGap: MushafFit.wordGapEm,
         );
       case MushafLineType.surahName:
         final surah = line.surah;
@@ -333,16 +299,6 @@ class MushafPageCanvas extends StatelessWidget {
   }
 }
 
-/// A word as it is drawn: its text and the font family that draws it.
-class _DrawnWord {
-  const _DrawnWord(this.text, this.family);
-
-  final String text;
-
-  /// Null: the platform's font.
-  final String? family;
-}
-
 /// The words of one ayah line, in order from the right. A stretched line
 /// spreads what room is left evenly between its words; a centered one keeps a
 /// small gap. The words of the selected ayah are tinted, and a tap on a word
@@ -361,7 +317,7 @@ class _WordsLine extends StatelessWidget {
     required this.wordGap,
   });
 
-  final List<_DrawnWord> words;
+  final List<DrawnWord> words;
 
   /// The ayah of each word (null where the page does not say).
   final List<String?> ayahKeys;

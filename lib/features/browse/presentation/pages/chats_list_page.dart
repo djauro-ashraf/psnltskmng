@@ -65,17 +65,12 @@ class _ChatsListPageState extends ConsumerState<ChatsListPage> {
     final notifier = ref.read(chatListProvider.notifier);
     final removed = await notifier.remove(header.id);
     if (!mounted || removed == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(header.title, maxLines: 1),
-          action: SnackBarAction(
-            label: l10n.askUndo,
-            onPressed: () => unawaited(notifier.restore(removed)),
-          ),
-        ),
-      );
+    showUndoSnackBar(
+      messenger,
+      message: header.title,
+      actionLabel: l10n.askUndo,
+      onAction: () => unawaited(notifier.restore(removed)),
+    );
   }
 
   Future<void> _showRenameDialog(AskChatHeader header) async {

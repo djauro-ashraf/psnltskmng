@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:personaltskmng/features/browse/presentation/widgets/reading_options_sheet.dart';
 import 'package:personaltskmng/mushaf/controller/mushaf_edition.dart';
 import 'package:personaltskmng/mushaf/models/mushaf_edition.dart';
-import 'package:personaltskmng/mushaf/models/mushaf_spacing.dart';
+import 'package:personaltskmng/mushaf/models/mushaf_text_size.dart';
 import 'package:personaltskmng/quran_data/controller/quran_prefs.dart';
 import 'package:personaltskmng/quran_data/controller/quran_providers.dart';
 import 'package:personaltskmng/quran_data/data/pack_storage.dart';
@@ -117,20 +117,26 @@ void main() {
     });
   });
 
-  group('The Mushaf spacing', () {
-    testReader('is in the Mushaf view, at its defaults, with nothing to reset', (
+  group('The Mushaf text size', () {
+    testReader('is in the Mushaf view, at the normal size, with nothing to reset', (
       tester,
     ) async {
       await _open(tester);
 
-      expect(find.text('Mushaf spacing'), findsOneWidget);
-      expect(find.text('Between lines'), findsOneWidget);
-      expect(find.text('Between words'), findsOneWidget);
-      expect(find.text(MushafSpacing.percent(MushafSpacing.lineDefault)), findsOneWidget);
-      expect(find.text(MushafSpacing.percent(MushafSpacing.wordDefault)), findsOneWidget);
-      final reset = find.widgetWithText(TextButton, 'Reset spacing');
+      expect(find.text('Mushaf text size'), findsOneWidget);
+      expect(find.text(MushafTextSize.percent(MushafTextSize.normal)), findsOneWidget);
+      expect(find.byType(Slider), findsWidgets);
+      final reset = find.widgetWithText(TextButton, 'Normal size');
       await tester.ensureVisible(reset);
       expect(tester.widget<TextButton>(reset).onPressed, isNull);
+    });
+
+    testReader('has no spacing sliders any more', (tester) async {
+      await _open(tester);
+
+      expect(find.text('Mushaf spacing'), findsNothing);
+      expect(find.text('Between lines'), findsNothing);
+      expect(find.text('Between words'), findsNothing);
     });
 
     testReader('is not in Details or Words, where it could not be seen', (
@@ -141,36 +147,30 @@ void main() {
           tester,
           prefs: MemoryQuranPrefsStore({QuranPrefKeys.view: view.name}),
         );
-        expect(find.text('Mushaf spacing'), findsNothing, reason: view.name);
-        expect(find.text('Between lines'), findsNothing, reason: view.name);
-        expect(find.text('Between words'), findsNothing, reason: view.name);
+        expect(find.text('Mushaf text size'), findsNothing, reason: view.name);
+        expect(find.text('Normal size'), findsNothing, reason: view.name);
       }
     });
 
-    testReader('shows what was set, and a tap on reset brings the defaults back', (
+    testReader('shows what was set, and a tap on reset brings the normal size back', (
       tester,
     ) async {
       final prefs = MemoryQuranPrefsStore();
       final container = await _open(tester, prefs: prefs);
 
-      await container.read(mushafLineSpacingProvider.notifier).set(1.6);
-      await container.read(mushafWordSpacingProvider.notifier).set(0.03);
+      await container.read(mushafTextSizeProvider.notifier).set(0.8);
       await tester.pumpAndSettle();
-      expect(find.text('160%'), findsOneWidget);
-      expect(find.text('3%'), findsOneWidget);
-      expect(prefs.get(QuranPrefKeys.mushafLineSpacing), '1.60');
-      expect(prefs.get(QuranPrefKeys.mushafWordSpacing), '0.03');
+      expect(find.text('80%'), findsOneWidget);
+      expect(prefs.get(QuranPrefKeys.mushafTextSize), '0.80');
 
-      final reset = find.widgetWithText(TextButton, 'Reset spacing');
+      final reset = find.widgetWithText(TextButton, 'Normal size');
       await tester.ensureVisible(reset);
       await tester.tap(reset);
       await tester.pumpAndSettle();
 
-      expect(container.read(mushafLineSpacingProvider), MushafSpacing.lineDefault);
-      expect(container.read(mushafWordSpacingProvider), MushafSpacing.wordDefault);
-      // Nothing is kept while it is the default.
-      expect(prefs.get(QuranPrefKeys.mushafLineSpacing), isNull);
-      expect(prefs.get(QuranPrefKeys.mushafWordSpacing), isNull);
+      expect(container.read(mushafTextSizeProvider), MushafTextSize.normal);
+      // Nothing is kept while it is the normal size.
+      expect(prefs.get(QuranPrefKeys.mushafTextSize), isNull);
     });
   });
 

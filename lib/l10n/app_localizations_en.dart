@@ -1322,20 +1322,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readerTextSize => 'Text size';
 
   @override
-  String get readerMushafSpacing => 'Mushaf spacing';
+  String get readerMushafTextSize => 'Mushaf text size';
 
   @override
-  String get readerLineSpacing => 'Between lines';
+  String get readerMushafTextSizeHint =>
+      'Makes the letters of the Mushaf page smaller or bigger. The lines stay exactly where they are, so a page never moves or reflows. How big the letters can get depends on the width of the page: its widest line sets the limit.';
 
   @override
-  String get readerWordSpacing => 'Between words';
-
-  @override
-  String get readerSpacingHint =>
-      'Smaller gaps between words make the letters bigger: the widest line of the page sets their size. Closer lines leave room above and below the page. Words never leave their printed line.';
-
-  @override
-  String get readerSpacingReset => 'Reset spacing';
+  String get readerMushafTextSizeReset => 'Normal size';
 
   @override
   String get readerKeepAwake => 'Keep screen on while reading';
@@ -1885,4 +1879,26 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get copyAskOneAyah => 'Ask AI works on one ayah at a time';
+
+  @override
+  String readerResumeTitle(String ayah) {
+    return 'You stopped at $ayah';
+  }
+
+  @override
+  String get readerResumeAction => 'Skip to it';
+
+  @override
+  String get readerResumeDismiss => 'Dismiss';
+
+  @override
+  String get todayReadQuran => 'Read the Quran';
+
+  @override
+  String get todayContinueReading => 'Continue reading';
+
+  @override
+  String todayContinueDetail(String place, String view) {
+    return '$place · $view';
+  }
 }
